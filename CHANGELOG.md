@@ -77,6 +77,10 @@ the Tauri app that came before it (0.x) lives in `sqail-legacy/`.
   running batch (TDS Attention, as in SSMS). The session keeps its open
   transaction, #temp tables and SET options, and no `ALTER ANY CONNECTION`
   permission is needed; `KILL` is only a fallback (#148).
+- **Fix:** cancelling a large SQL Server result no longer ends the session
+  when reading the rows already on their way takes more than a few seconds
+  (slow link, busy service): the service waits while they still arrive
+  instead of falling back to `KILL` or dropping the connection (#215).
 - **Fix:** SQL Server `PRINT` and `RAISERROR` messages, per-statement row
   counts and errors arrive in the order the server sends them. A `GO` script
   continues after a failed batch, as in SSMS, and error line numbers count
@@ -99,6 +103,8 @@ the Tauri app that came before it (0.x) lives in `sqail-legacy/`.
   DESC, INCLUDE, filters and clustering (#171).
 - **Security:** the bundled SQLite is updated to 3.54.1 (rusqlite 0.42),
   fixing RUSTSEC-2026-0459 (#198).
+- **Security:** `serde_json` is updated to 1.0.157 and `url` to 2.5.9, fixing
+  RUSTSEC-2026-0649, -0650, -0659 and -0592 (#259).
 
 ## 1.4.1 — 2026-11-03
 

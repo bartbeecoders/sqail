@@ -103,6 +103,8 @@ the Tauri app that came before it (0.x) lives in `sqail-legacy/`.
   DESC, INCLUDE, filters and clustering (#171).
 - **Security:** the bundled SQLite is updated to 3.54.1 (rusqlite 0.42),
   fixing RUSTSEC-2026-0459 (#198).
+- **Security:** `serde_json` is updated to 1.0.157 and `url` to 2.5.9, fixing
+  RUSTSEC-2026-0649, -0650, -0659 and -0592 (#259).
 
 ## 1.4.1 — 2026-11-03
 

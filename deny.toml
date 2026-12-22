@@ -15,6 +15,10 @@ ignore = [
     { id = "RUSTSEC-2026-0370", reason = "zvariant unmaintained; via keyring/zbus, no successor yet" },
     { id = "RUSTSEC-2026-0371", reason = "zbus_names unmaintained; via keyring/zbus, no successor yet" },
     { id = "RUSTSEC-2026-0372", reason = "zvariant_derive unmaintained; via keyring/zbus, no successor yet" },
+    # chrono is flagged unmaintained and every version is affected. sqail-proto
+    # and sqail-service use it directly, and tokio-postgres and tiberius use it
+    # for date and time values. Revisit when those drivers offer another crate.
+    { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained; also used by tokio-postgres and tiberius, no fixed version" },
 ]
 
 [licenses]

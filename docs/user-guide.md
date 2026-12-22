@@ -51,6 +51,12 @@ If the service requires client certificates (mTLS), add the certificate and
 key (PEM) to the service entry in `settings.toml`; see
 [Files](#files-and-settings).
 
+The status bar shows whether the service is reachable, as of the last
+request: when a request can't reach it, the dot turns red and a
+**Reconnect** button appears; it turns green again as soon as a request gets
+through. When the service no longer accepts the token (revoked or expired),
+sqail asks for a new one.
+
 ## Connections
 
 **+ Connection** under *Connections* in the sidebar (or *Connections → New
@@ -61,6 +67,13 @@ For PostgreSQL and SQL Server, fill in the server and login first, then click
 **⏷** next to *Database* to choose from the databases that login can access
 (you can still type a name). The admin page's *List* button does the same.
 Listing needs an admin token, as *Test* does for an unsaved connection.
+
+Each tab runs on the connection chosen in its toolbar. A tab gets one by
+itself only when the service has exactly one connection; with several,
+choose one first (new tabs take the current tab's connection).
+
+A click beside the connection form doesn't close it; *Cancel* or Esc on a
+form you changed asks before discarding it.
 
 Double-click a connection in the sidebar to edit it; *New query tab* is in
 its right-click menu. *Duplicate…* in the same menu opens the form filled in
@@ -181,8 +194,9 @@ an admin token.
 |---|---|
 | Ctrl+Enter | Run the statement under the cursor, or the selection |
 | F5 / Ctrl+Shift+Enter | Run the whole script |
-| Esc | Cancel the running query |
+| Esc | Cancel the running query (Esc in the find bar, the completion list or a grid cell closes that first) |
 | Ctrl+E | Show the plan of the statement under the cursor |
+| Ctrl+Z / Ctrl+Y (or Ctrl+Shift+Z) | Undo / redo. Typing undoes a word or a line at a time (and at each pause, paste or cursor jump); a format, completion, replace, drop, insert, indent or comment toggle is one step of its own, so undoing it keeps what you typed before it |
 | Ctrl+Space | Completion (also opens by itself while you type a name it can finish, but not when the word is already a whole name or keyword, nor in comments and strings; a space, comma or other punctuation closes it, so Enter and Tab go to the text) |
 | Ctrl+Shift+F | Format the selection or the whole tab. It only changes layout and keyword case: when the formatter would change more (some string literals, `0x…` numbers, Postgres `E'…'` or dollar-quoted strings), the text is left alone with a notice |
 | Tab / Shift+Tab | Indent / outdent the selected lines (without a selection, Tab types a tab and Shift+Tab outdents the line) |
@@ -200,6 +214,14 @@ an admin token.
 | Ctrl+Shift+A | Expand / collapse the [AI assistant](#ai-assistant) |
 | Ctrl+, | [Settings](#settings) |
 
+These shortcuts act on the editor, so they only work when the SQL editor
+has the keyboard focus, or nothing you can type in has it: while you type
+in the find bar, a filter, a grid cell, a table designer or the assistant,
+Ctrl+W, Ctrl+Enter, Ctrl+S and the like do nothing. The command palette,
+Settings and the sidebar and assistant toggles work everywhere. A shortcut
+needs exactly its modifiers (only Shift may be added, for keys like `+`
+that need it), so AltGr combinations type their character.
+
 **Pinned tabs.** Right-click a tab for *Pin tab* (or *File → Pin / unpin
 tab*). Pinned tabs get a row of their own, labelled *Pinned*, above the
 other tabs; they are tinted, marked ⚑ and have no close button, and middle
@@ -208,12 +230,29 @@ them. Untick *Pinned tabs on a separate row* (in the same menu, or Settings →
 Tabs) to keep them at the front of the one tab row instead. Pins are
 remembered with the open tabs.
 
+**File encodings.** sqail opens UTF-8 files with or without a byte-order
+mark, UTF-16 (LE or BE, with a byte-order mark, as older SSMS versions
+save), and treats any other file that isn't valid UTF-8 as Windows-1252
+("ANSI"). Windows line endings (CRLF) become plain line breaks in the
+editor. Saving writes the file back with its own encoding, byte-order mark
+and line endings (CRLF or LF, whichever the file mostly used), so saving an
+untouched file leaves it unchanged. New files are UTF-8 without a
+byte-order mark, with LF line endings on Linux and CRLF on Windows. If you
+type a character a Windows-1252 file can't hold, sqail saves that file as
+UTF-8 and says so.
+
 The script splitter understands comments, string and identifier quoting,
 Postgres dollar quotes and SQL Server `GO` lines, so *Run statement* picks
 exactly the statement you're in. On SQL Server a `CREATE`/`ALTER`
 procedure, function, trigger or view runs to the next `GO` (or the end of
 the tab), with or without `BEGIN … END`, so semicolons and blank lines in
-its body don't cut it short. Completion knows keywords, schemas, tables,
+its body don't cut it short. A SQL Server batch from a `DECLARE` on also
+runs to the next `GO`, since its variables only exist in that batch, and
+`IF … ; ELSE …` stays one statement. A `GO` line is `GO`, optionally with a
+repeat count of 1 or more (`GO 0` is not a separator, for the editor nor
+for the service). An unclosed `(` or `CASE` ends at a blank line followed by
+a new statement (`SELECT`, `DELETE`, …), so it doesn't pull the rest of the
+script into the statement under the cursor. Completion knows keywords, schemas, tables,
 columns and functions of the current connection. After `alias.` it lists
 that alias's columns: tables (`FROM orders o`), CTEs (`WITH x AS (…)`) and
 subqueries (`FROM (SELECT …) s`), with the innermost subquery winning when
@@ -252,6 +291,13 @@ depends on how the server reads backslashes in strings (`'a\'`) does the
 script run as one transaction, and the error then says that the statements
 before it were rolled back too.
 
+`COPY … TO STDOUT` (text or CSV) on PostgreSQL shows its output as a result
+with one `copy` column, a row per line. `COPY … FROM STDIN`, as in pg_dump
+output, can't be run: sqail refuses the whole script before running any of
+it, so the tab's transaction and temp tables stay as they were. Use
+*Import CSV*, `INSERT` statements, or `COPY … FROM` a file on the database
+server instead.
+
 **Plans:** *Explain* (Ctrl+E) shows the estimated plan as a tree, with cost
 and row estimates and the most expensive nodes highlighted. *Explain analyze*
 actually runs the statement to get real timings and row counts, and its
@@ -274,9 +320,17 @@ or XML plan.
 * Click a cell to select it; Shift+click extends that to a rectangle. Click a
   row number to select the row, a column name to select the column, and the
   **#** corner (or Ctrl+A) to select the whole table. Shift+click on a row
-  number or a column name extends that selection. Ctrl+C copies the selection
-  as TSV, which pastes straight into a spreadsheet; Ctrl+Shift+C includes the
-  column names. Right-click for *Copy*, *Copy with headers*, *Copy row*,
+  number or a column name extends that selection. Ctrl+C on a single cell
+  copies its exact value, line breaks and tabs included. On a range it copies
+  TSV, which pastes straight into a spreadsheet: a value holding a tab, a
+  line break or a `"` is wrapped in double quotes (with `"` doubled), the way
+  Excel and LibreOffice expect, and NULL is an empty field. Ctrl+Shift+C
+  includes the column names.
+* Once you have clicked into the grid, the keyboard moves the selected
+  cell: the arrow keys, PageUp/PageDown, Home/End (first/last column) and
+  Ctrl+Home/Ctrl+End (first/last row; Ctrl+arrow keys jump to the edge too).
+  Hold Shift to extend the selection. The grid scrolls to keep the cell in
+  view. Right-click for *Copy*, *Copy with headers*, *Copy row*,
   *Copy column* or *Copy table*. A copy stops after 50 000 rows and says so;
   export the result for the rest.
 * Click the **▲▼** on a column header to sort (ascending, then descending,
@@ -298,6 +352,9 @@ or XML plan.
   Rows are measured as they come into view, so the scrollbar can adjust
   slightly while you scroll through a large result.
 * Double-click a cell to see its full value (long text, JSON, binary as hex).
+  A row may take at most 64 MiB in a result: longer values are cut (they end
+  in `…`) and a warning says so. Select a part of them (`substring`) to see
+  the rest.
 * Values show as the database has them. Floats print like psql: very large
   or small ones with an exponent (`1.1805916207174113e+21`, `1e-05`), and
   `NaN`, `Infinity`, `-Infinity`. SQL Server `money` shows its four decimals
@@ -313,9 +370,28 @@ or XML plan.
   statement just reads: when it writes, or sqail can't tell which statement
   produced the result, it refuses and asks you to run the `SELECT` on its own
   first. A session runs one query at a time, so runs in that tab wait until
-  the export finishes.
+  the export finishes. When the file holds fewer rows than the query
+  returns, the notice says so in red: a shown result that stopped at your
+  row limit points you to *Whole query*, and a whole-query export that
+  stopped at `limits.max_rows` points you to that service setting.
+  Each format keeps values exact: SQL `INSERT`s quote anything that isn't
+  plain digits (a `numeric` `NaN` becomes `'NaN'`) and insert into the
+  result's table when it comes from a single table (`exported` otherwise);
+  Excel gets numbers and dates as real number and date cells, but integers
+  and decimals with more than 15 significant digits, times finer than a
+  millisecond and values with a time zone as text, so no digit is lost; JSON
+  columns are written as JSON, not as strings. CSV files can start with a
+  UTF-8 BOM and write NULL as a marker such as `NULL` (Settings → Queries).
+  The file is written under a temporary name and only replaces the target
+  when the export succeeds, so a failed export leaves no partial file.
 * **✎ Edit data** is available when a result comes from a single table with a
-  primary key. Edit cells (double-click or F2), add rows and delete rows. The
+  primary key. Edit cells (double-click, F2 or Enter, or just start typing),
+  add rows and delete rows. In a cell's editor, Enter commits and moves down,
+  Tab and Shift+Tab commit and move to the next or previous cell, and Esc
+  cancels. Ctrl+V pastes a block copied from a spreadsheet or the grid into
+  the cells from the selected one on, adding rows when it runs past the
+  end; a single value fills every selected cell. Pasted empty fields become
+  NULL (DEFAULT in a new row), and read-only columns are skipped. The
   changes are shown as SQL before **Apply** runs them, all or none, in the
   tab's session: the same table the result came from, even after
   `SET search_path`, `USE` or with a temp table of the same name, and with
@@ -328,7 +404,12 @@ or XML plan.
   must be selected once, without an alias. Binary columns (`bytea`,
   `varbinary`, `BLOB`) are edited as `0x` followed by hex digits, as they are
   shown (`0x` alone is an empty value); sqail writes the bytes themselves,
-  and refuses a value that isn't valid hex before anything is sent.
+  and refuses a value that isn't valid hex before anything is sent. Opening
+  a cell's editor and leaving it without typing changes nothing: a NULL cell,
+  which opens empty, stays NULL. On PostgreSQL an unquoted table
+  name is folded to lower case, as the server does (`FROM Customers` edits
+  `customers`). While editing, copying copies what the grid shows: the
+  pending values and the new rows.
 * Messages (`RAISERROR`, `RAISE NOTICE`, `PRINT`) and row counts appear in the
   *Messages* tab, in the order the server sent them, between the results.
   On SQL Server every statement reports its row count (unless
@@ -371,9 +452,23 @@ remember their state.
   writes SQL for you (completion, the table designer): mixed case, special
   characters, and every word the engine reserves, such as `"user"` or
   `"position"` on PostgreSQL.
+  The filter box above the tree matches table, view and routine names, and
+  column names of tables whose columns are already loaded. While it is
+  set, every schema, group and table with a match opens (also one you
+  closed before), and schemas without a match are hidden. On PostgreSQL
+  and SQL Server the first filter loads every schema's tables and routines
+  in one request each. Long lists only draw the rows on screen, so a
+  schema with thousands of tables scrolls smoothly.
+  The tree is cached. When SQL run in a query tab changes the schema
+  (`CREATE`, `ALTER`, `DROP`, `SELECT … INTO`, `sp_rename`, …), the
+  connection's tree is reloaded; in a manual-commit tab that happens when
+  the transaction ends. DDL hidden in a string (`EXEC('…')`) or a
+  procedure is not noticed: right-click a schema, its *Tables*, *Views* or
+  *Routines*, or a table for *Refresh*, or a connection for *Refresh
+  schema*.
 * **History:** every query you ran, with its connection, duration and row
-  count. Filter it, open an entry in a new tab, or clear it. The last 5 000
-  entries are kept.
+  count. Filter it, open an entry in a new tab, or clear it (*Clear* asks
+  first). The last 5 000 entries are kept.
 * **Snippets:** save a selection with *Save as snippet…*, then insert it
   from the sidebar or with Ctrl+P.
 
@@ -450,10 +545,14 @@ most last quarter?"* or *"Why is the query in my editor slow?"*. The answer
 streams in. Each query it proposes gets **Insert** (at the cursor in the
 editor), **New tab** and **Copy** buttons. Follow-up questions continue the
 same conversation; **New chat** starts over. Enter sends, Shift+Enter adds a
-line. *Include editor SQL* sends the active tab's SQL along with your question.
+line. *Include editor SQL* sends the active tab's SQL along with your question
+(at most 8,000 characters; the assistant is told when it was cut off).
 
 A conversation stays on the connection of the tab that was active when it
-started (shown under the title). The assistant can:
+started (shown under the title). When the active tab is on another
+connection, its SQL is not sent (the conversation says so) and **Insert** is
+off; use **New tab**, which opens on the chat's connection, or start a new
+chat. The assistant can:
 
 | Tool | What it does |
 |---|---|
@@ -511,6 +610,19 @@ allowed to share with them.
 On Windows, sqail uses the native `grok.exe` behind npm's `grok.cmd`. If it
 can't find it, set `grok_path`.
 
+**When a turn fails** the conversation shows why, in red:
+
+* *sqail's database tools did not start* — the CLI could not start `sqail mcp`.
+  sqail runs it once itself and shows its error (service not running, token
+  rejected, connection deleted, …).
+* *No answer received* — the CLI ended without an answer; its output and the
+  end of its error output follow.
+* *printed nothing for 5 minutes* — the CLI went quiet (for example, it waits
+  for a sign-in in a terminal), so sqail stopped it. A turn also stops after
+  30 minutes.
+* *This chat's connection … is no longer available* — the connection was
+  deleted, or sqail is connected to another service. Start a **New chat**.
+
 ## Settings
 
 *File → Settings…* (Ctrl+,) opens every application-wide setting in one
@@ -521,7 +633,7 @@ window. Changes apply right away and are saved to `settings.toml`.
 | Appearance | **Theme**, **interface size** (75–200 %), **editor font size** |
 | Editor | Complete while typing; formatter keyword case and indent (2 or 4 spaces) |
 | Tabs | Pinned tabs on a separate row. **Ask before closing a tab with unsaved changes** (on by default). Off, such a tab closes at once and its changes are lost. A tab with an open transaction always asks, because closing it rolls the transaction back. |
-| Queries | Row limit per result set |
+| Queries | Row limit per result set; multi-line rows; CSV export: write a UTF-8 BOM (on by default on Windows, so Excel reads accented text correctly) and the text written for NULL (empty by default) |
 | Service | Start the local service when sqail starts |
 | AI assistant | Provider, model and program path per provider, rows shown to the model, sending the active tab's SQL |
 

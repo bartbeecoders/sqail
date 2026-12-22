@@ -6,7 +6,7 @@
 use std::time::{Duration, Instant};
 
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use sqail_client::proto::QueryRequest;
 use sqail_client::proto::{
     ColumnInfo, Connection, ConnectionInput, ConnectionParams, NamedItem, RoutineInfo, RoutineKind,
@@ -642,4 +642,60 @@ fn sqlite_triggers_and_dropping_a_view() {
         std::thread::sleep(Duration::from_millis(15));
     }
     assert!(matches!(h.state().dialog, sqail_ui::dialogs::Dialog::None));
+}
+
+/// Clicking a row selects it, and only it: headers, routines and columns.
+/// The status bar shows the version.
+#[test]
+fn clicked_row_is_selected() {
+    let _e = env();
+    let mut h = app();
+    catalog(&mut h, 20, 3);
+    put(
+        &mut h,
+        SchemaKey::Columns("s2".into(), "s2_table_5".into()),
+        SchemaData::Columns(vec![ColumnInfo {
+            name: "a_col".into(),
+            ordinal: 1,
+            data_type: "int".into(),
+            nullable: true,
+            default: None,
+            primary_key: false,
+        }]),
+    );
+    h.run_steps(2);
+    h.get_by_label(concat!("sqail ", env!("CARGO_PKG_VERSION")));
+
+    let selected = |h: &Harness<'_, SqailApp>, label: &str| {
+        h.get_by_label(label)
+            .accesskit_node()
+            .is_selected()
+            .unwrap_or(false)
+    };
+    let click = |h: &mut Harness<'_, SqailApp>, label: &str| {
+        h.get_by_label(label).click();
+        h.run_steps(6);
+    };
+    click(&mut h, "big");
+    click(&mut h, "s1");
+    assert!(selected(&h, "s1"));
+    // Closed again, so the rows below are on screen.
+    click(&mut h, "s1");
+    click(&mut h, "s2");
+    assert!(selected(&h, "s2") && !selected(&h, "s1"));
+    click(&mut h, "⊞ s2_table_5");
+    assert!(selected(&h, "⊞ s2_table_5") && !selected(&h, "s2"));
+    // A right-click selects too, so it is clear what the menu is for.
+    h.get_by_label("⊞ s2_table_4").click_secondary();
+    h.run_steps(6);
+    assert!(selected(&h, "⊞ s2_table_4") && !selected(&h, "⊞ s2_table_5"));
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
+    // A column (a plain label below its table) takes the selection over.
+    let at = h.get_by_label("a_col").rect().center();
+    h.hover_at(at);
+    h.drag_at(at);
+    h.drop_at(at);
+    h.run_steps(4);
+    assert!(!selected(&h, "⊞ s2_table_4"));
 }

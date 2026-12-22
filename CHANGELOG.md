@@ -9,6 +9,9 @@ the Tauri app that came before it (0.x) lives in `sqail-legacy/`.
 
 ### sqail
 
+- **The selected row in the connection tree is highlighted**, whether you
+  click or right-click it (#263).
+- **The status bar shows sqail's version** at the right (#263).
 - **Fix:** sorting a result column that mixes numbers and text (`9`, `10`,
   `5a`) no longer crashes the editor; numbers sort first, numerically, then
   the rest alphabetically (#161).

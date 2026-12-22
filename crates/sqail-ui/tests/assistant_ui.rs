@@ -234,6 +234,26 @@ fn assistant_panel_streams_an_answer_and_inserts_sql() {
         "{:?}",
         h.state().assistant.entries.last()
     );
+
+    // New chat removes the conversation's folder.
+    let workdir = h
+        .state()
+        .assistant
+        .conversation
+        .as_ref()
+        .unwrap()
+        .workdir
+        .clone();
+    assert!(workdir.exists());
+    h.get_by_label("New chat").click();
+    h.step();
+    assert!(h.state().assistant.conversation.is_none());
+    // It is removed in the background.
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while workdir.exists() && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(!workdir.exists());
 }
 
 /// "Ask assistant" on a failed run sends that run's SQL and error, without

@@ -120,16 +120,25 @@ impl Assistant {
         self.running.is_some()
     }
 
-    /// Forget the conversation (and its CLI session folder, removed in the
-    /// background: it can be large, and the UI must not wait for the disk).
+    /// Forget the conversation, with its folder and the CLI's transcript
+    /// (removed in the background: they can be large, and the UI must not
+    /// wait for the disk).
     pub fn new_chat(&mut self) {
         self.stop();
         if let Some(c) = self.conversation.take() {
-            std::thread::spawn(move || {
-                let _ = std::fs::remove_dir_all(&c.workdir);
-            });
+            std::thread::spawn(move || cli::remove_conversation_data(&c.workdir));
         }
         self.entries.clear();
+    }
+
+    /// Forget the conversation when sqail quits. This one waits for the
+    /// removal: a background thread would end with the process, and leave
+    /// the transcript behind.
+    pub fn close(&mut self) {
+        self.stop();
+        if let Some(c) = self.conversation.take() {
+            cli::remove_conversation_data(&c.workdir);
+        }
     }
 
     pub fn stop(&mut self) {
@@ -221,6 +230,20 @@ impl Assistant {
             }
         }
     }
+}
+
+/// Where conversations keep their private folders.
+fn conversations_dir() -> PathBuf {
+    crate::settings::config_dir().join("assistant")
+}
+
+/// Remove, in the background, conversations an earlier run left behind
+/// (conversations do not outlive sqail, but a crash skips the clean-up).
+pub fn sweep_stale_conversations() {
+    let root = conversations_dir();
+    std::thread::spawn(move || {
+        cli::sweep_stale(&root, std::time::Duration::from_secs(24 * 3600));
+    });
 }
 
 /// Instructions for the model: one line, so they survive any command line.
@@ -427,9 +450,7 @@ impl SqailApp {
                 connection: conn.id,
                 connection_name: conn.name.clone(),
                 engine: conn.engine,
-                workdir: crate::settings::config_dir()
-                    .join("assistant")
-                    .join(Uuid::new_v4().to_string()),
+                workdir: conversations_dir().join(Uuid::new_v4().to_string()),
                 session: None,
             });
         // "Ask assistant" already put the SQL and error in the question.
@@ -626,6 +647,28 @@ mod tests {
             "{context}"
         );
         assert_eq!(context.matches('x').count(), EDITOR_CONTEXT_CHARS);
+    }
+
+    #[test]
+    fn closing_removes_the_conversation_before_it_returns() {
+        let dir = tempfile::tempdir().unwrap();
+        let workdir = dir.path().join(Uuid::new_v4().to_string());
+        std::fs::create_dir_all(&workdir).unwrap();
+        std::fs::write(workdir.join("transcript"), "rows").unwrap();
+        let mut a = Assistant {
+            conversation: Some(Conversation {
+                provider: Provider::ClaudeCode,
+                connection: Uuid::new_v4(),
+                connection_name: "pg".into(),
+                engine: Engine::Postgres,
+                workdir: workdir.clone(),
+                session: None,
+            }),
+            ..Default::default()
+        };
+        a.close();
+        assert!(a.conversation.is_none());
+        assert!(!workdir.exists());
     }
 
     #[test]

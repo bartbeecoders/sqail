@@ -64,10 +64,8 @@ pub fn for_postgres(m: PgTls<'_>) -> Result<Arc<ClientConfig>, String> {
     }
 
     let verify = matches!(m.mode, PgSslMode::VerifyCa | PgSslMode::VerifyFull);
-    let provider = CryptoProvider::get_default()
-        .cloned()
-        .expect("crypto provider installed");
-    let builder = ClientConfig::builder();
+    let provider = crate::tls::crypto_provider();
+    let builder = client_builder(provider.clone());
     let builder = if verify {
         let roots = match root {
             Some(pem) => roots_from_pem(pem)?,
@@ -89,6 +87,14 @@ pub fn for_postgres(m: PgTls<'_>) -> Result<Arc<ClientConfig>, String> {
             .with_custom_certificate_verifier(Arc::new(NoVerify(provider)))
     };
     finish(builder, cert, key).map(Arc::new)
+}
+
+fn client_builder(
+    provider: Arc<CryptoProvider>,
+) -> rustls::ConfigBuilder<ClientConfig, rustls::WantsVerifier> {
+    ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .expect("the provider supports the default TLS versions")
 }
 
 fn blank(pem: Option<&str>) -> Option<&str> {
@@ -159,9 +165,8 @@ fn system_roots() -> RootCertStore {
 pub fn verifying() -> Arc<ClientConfig> {
     static CFG: OnceLock<Arc<ClientConfig>> = OnceLock::new();
     CFG.get_or_init(|| {
-        crate::tls::install_crypto_provider();
         Arc::new(
-            ClientConfig::builder()
+            client_builder(crate::tls::crypto_provider())
                 .with_root_certificates(system_roots())
                 .with_no_client_auth(),
         )
@@ -173,12 +178,9 @@ pub fn verifying() -> Arc<ClientConfig> {
 fn verifying_ca() -> Arc<ClientConfig> {
     static CFG: OnceLock<Arc<ClientConfig>> = OnceLock::new();
     CFG.get_or_init(|| {
-        crate::tls::install_crypto_provider();
-        let provider = CryptoProvider::get_default()
-            .cloned()
-            .expect("crypto provider installed");
+        let provider = crate::tls::crypto_provider();
         Arc::new(
-            ClientConfig::builder()
+            client_builder(provider.clone())
                 .dangerous()
                 .with_custom_certificate_verifier(Arc::new(ChainOnly {
                     roots: Arc::new(system_roots()),
@@ -195,12 +197,9 @@ fn verifying_ca() -> Arc<ClientConfig> {
 pub fn unverified() -> Arc<ClientConfig> {
     static CFG: OnceLock<Arc<ClientConfig>> = OnceLock::new();
     CFG.get_or_init(|| {
-        crate::tls::install_crypto_provider();
-        let provider = CryptoProvider::get_default()
-            .cloned()
-            .expect("crypto provider installed");
+        let provider = crate::tls::crypto_provider();
         Arc::new(
-            ClientConfig::builder()
+            client_builder(provider.clone())
                 .dangerous()
                 .with_custom_certificate_verifier(Arc::new(NoVerify(provider)))
                 .with_no_client_auth(),
@@ -373,7 +372,7 @@ mod tests {
     }
 
     fn server(m: &Material, require_client: bool) -> Arc<ServerConfig> {
-        crate::tls::install_crypto_provider();
+        let provider = crate::tls::crypto_provider();
         let key = PrivateKeyDer::from_pem_slice(m.server_key_pem.as_bytes()).unwrap();
         let chain = vec![m.server_cert.clone()];
         let cfg = if require_client {
@@ -381,15 +380,22 @@ mod tests {
             for cert in CertificateDer::pem_slice_iter(m.ca_pem.as_bytes()) {
                 roots.add(cert.unwrap()).unwrap();
             }
-            let verifier = rustls::server::WebPkiClientVerifier::builder(Arc::new(roots))
-                .build()
-                .unwrap();
-            ServerConfig::builder()
+            let verifier = rustls::server::WebPkiClientVerifier::builder_with_provider(
+                Arc::new(roots),
+                provider.clone(),
+            )
+            .build()
+            .unwrap();
+            ServerConfig::builder_with_provider(provider)
+                .with_safe_default_protocol_versions()
+                .unwrap()
                 .with_client_cert_verifier(verifier)
                 .with_single_cert(chain, key)
                 .unwrap()
         } else {
-            ServerConfig::builder()
+            ServerConfig::builder_with_provider(provider)
+                .with_safe_default_protocol_versions()
+                .unwrap()
                 .with_no_client_auth()
                 .with_single_cert(chain, key)
                 .unwrap()

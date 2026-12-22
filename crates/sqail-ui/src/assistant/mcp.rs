@@ -1145,6 +1145,9 @@ mod tests {
                 schema: Some("sales".into()),
                 name: "orders".into(),
                 kind: TableKind::Table,
+                foreign: false,
+                partitioned: false,
+                partition_of: None,
             }])
         }
         async fn describe(
@@ -1400,6 +1403,9 @@ mod tests {
             schema: Some(schema.into()),
             name: name.into(),
             kind: TableKind::Table,
+            foreign: false,
+            partitioned: false,
+            partition_of: None,
         };
         let tables: Vec<TableInfo> = (0..300)
             .map(|i| t(if i < 290 { "big" } else { "small" }, &format!("t{i}")))

@@ -359,7 +359,7 @@ pub fn show(ctx: &egui::Context, app: &mut SqailApp) {
         let mut open = true;
         let offset = ((d.id - 1) % 6) as f32 * 28.0;
         egui::Window::new(d.title())
-            .id(egui::Id::new(("designer", d.id)))
+            .id(egui::Id::unique(("designer", d.id)))
             .open(&mut open)
             .default_pos(origin + egui::vec2(offset, offset))
             .default_size(size)
@@ -448,7 +448,7 @@ fn window(ui: &mut egui::Ui, d: &mut Designer) -> Option<Request> {
     // exactly what the header and footer leave, so the window cannot feed
     // its own size back into itself and grow a little on every repaint.
     let mut request = None;
-    egui::Panel::top(egui::Id::new(("designer_top", d.id)))
+    egui::Panel::top(egui::Id::unique(("designer_top", d.id)))
         .resizable(false)
         .frame(egui::Frame::NONE)
         .show(ui, |ui| {
@@ -461,7 +461,7 @@ fn window(ui: &mut egui::Ui, d: &mut Designer) -> Option<Request> {
             }
             ui.add_space(2.0);
         });
-    egui::Panel::bottom(egui::Id::new(("designer_bottom", d.id)))
+    egui::Panel::bottom(egui::Id::unique(("designer_bottom", d.id)))
         .resizable(false)
         .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(0, 4)))
         .show(ui, |ui| {

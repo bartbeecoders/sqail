@@ -384,7 +384,7 @@ or XML plan.
   UTF-8 BOM and write NULL as a marker such as `NULL` (Settings → Queries).
   The file is written under a temporary name and only replaces the target
   when the export succeeds, so a failed export leaves no partial file.
-* **✎ Edit data** is available when a result comes from a single table with a
+* **✏ Edit data** is available when a result comes from a single table with a
   primary key. Edit cells (double-click, F2 or Enter, or just start typing),
   add rows and delete rows. In a cell's editor, Enter commits and moves down,
   Tab and Shift+Tab commit and move to the next or previous cell, and Esc

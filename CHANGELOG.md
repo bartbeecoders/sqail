@@ -7,6 +7,35 @@ the Tauri app that came before it (0.x) lives in `sqail-legacy/`.
 
 ## Unreleased
 
+### sqail
+
+- **Foreign keys, checks and comments in the table designer.** New pages add,
+  change, rename and drop foreign keys and `CHECK` constraints, and tables and
+  columns can have comments on PostgreSQL and SQL Server (#175).
+- **Identity and generated columns** are shown in the tree and the designer,
+  and can be created there. *Edit data* leaves the columns the database fills
+  alone, and says why (#174).
+- **Designer changes handle what depends on a column.** Defaults that can't be
+  cast, foreign keys of other tables and `CHECK` constraints are dropped and
+  added back where that is safe; otherwise the change is refused before
+  anything runs, naming the constraint. The SQLite table rebuild keeps
+  `CHECK` constraints and foreign-key actions (#173).
+- **The assistant keeps less behind.** Questions and SQL no longer show in the
+  process list, your own Claude Code settings, hooks and memory are not loaded
+  into its turns, and *New chat* and quitting remove the CLI's transcript too
+  (#184).
+- The *Edit data* button shows its pencil icon instead of an empty box, and
+  the editor, connection picker and cell editor have names for screen readers.
+- Updated to egui 0.37.
+
+### sqail-service
+
+- New routes `schema/referencing-keys`, `schema/checks` and
+  `schema/table-details`; columns report `identity`, `generated` and `comment`
+  (#173, #174, #175).
+- Catalog reads that SQL Server picks as a deadlock victim are retried (#173).
+- Updated dependencies, among them rustls 0.23.49.
+
 ## 1.5.0 — 2026-12-23
 
 ### sqail

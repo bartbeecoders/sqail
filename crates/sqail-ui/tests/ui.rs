@@ -220,7 +220,11 @@ fn workspace_history_and_snippets_survive_a_restart() {
     h.step();
     h.get_by_label("History").click();
     h.run_steps(2);
-    assert_eq!(h.query_all_by_label("SELECT 42 AS answer").count(), 2);
+    assert_eq!(
+        h.query_all_by_role_and_label(egui::accesskit::Role::Label, "SELECT 42 AS answer")
+            .count(),
+        2
+    );
     shot(&mut h, "06-history");
     h.get_by_label("Snippets").click();
     h.run_steps(2);
@@ -715,10 +719,10 @@ fn history_list_is_virtualised() {
     h.run_steps(3);
     let shown = h.query_all_by_label_contains("SELECT ").count();
     assert!(shown > 5 && shown < 100, "{shown} rows laid out");
-    h.get_by_label("SELECT 2999 AS n_3");
+    h.get_by_role_and_label(egui::accesskit::Role::Label, "SELECT 2999 AS n_3");
     h.state_mut().history_filter = "n_3".into();
     h.run_steps(3);
-    h.get_by_label("SELECT 2999 AS n_3");
+    h.get_by_role_and_label(egui::accesskit::Role::Label, "SELECT 2999 AS n_3");
     assert!(h.query_by_label("SELECT 2998 AS n_2").is_none());
     shot(&mut h, "15-history-virtualised");
 }
@@ -1302,6 +1306,7 @@ fn narrow_window_keeps_the_editor_out_of_the_side_panels() {
     let size = h.state().settings.editor_font_size;
     let wheel = |h: &mut Harness<'_, SqailApp>, lines: f32, modifiers: Modifiers| {
         h.event(egui::Event::MouseWheel {
+            source: egui::MouseWheelSource::Unknown,
             unit: egui::MouseWheelUnit::Line,
             delta: egui::vec2(0.0, lines),
             modifiers,
@@ -1424,6 +1429,7 @@ fn editor_runs_queries_end_to_end() {
     let first = h.get_by_label("column_1").rect();
     h.hover_at(first.center());
     h.event(egui::Event::MouseWheel {
+        source: egui::MouseWheelSource::Unknown,
         unit: egui::MouseWheelUnit::Point,
         delta: egui::vec2(-3000.0, 0.0),
         modifiers: Modifiers::NONE,
@@ -1700,7 +1706,7 @@ fn editor_runs_queries_end_to_end() {
     h.state_mut().tabs[0].text = "SELECT id, name, score FROM people ORDER BY id".into();
     h.step();
     run_with(&mut h, "select for editing", |h| h.key_press(Key::F5));
-    h.get_by_label("✎ Edit data").click();
+    h.get_by_label("✏ Edit data").click();
     wait(&mut h, "edit mode", |a| {
         a.tabs[0].run.as_ref().is_some_and(|r| r.edit.is_some())
     });
@@ -1841,7 +1847,7 @@ fn editor_runs_queries_end_to_end() {
     );
     assert_eq!(h.state().editability(0), Ok(()));
     assert!(
-        !h.get_by_label("✎ Edit data").accesskit_node().is_disabled(),
+        !h.get_by_label("✏ Edit data").accesskit_node().is_disabled(),
         "Edit is offered in a manual-commit tab"
     );
     run_with(&mut h, "rollback the select's transaction", |h| {
@@ -2013,7 +2019,7 @@ fn lost_session_does_not_auto_commit() {
     e.server.shutdown();
 }
 
-/// ✎ Edit data applies on the tab's own session (#162): a temp table there
+/// ✏ Edit data applies on the tab's own session (#162): a temp table there
 /// shadows `people`, and that is the table edited. With Auto-commit off the
 /// edits join the tab's transaction and stay uncommitted.
 #[test]
@@ -2042,7 +2048,7 @@ fn grid_edits_apply_on_the_tabs_session() {
         format!("{ev:?}")
     };
     let edit_first_name = |h: &mut Harness<'_, SqailApp>, value: &str| {
-        h.get_by_label("✎ Edit data").click();
+        h.get_by_label("✏ Edit data").click();
         wait(h, "edit mode", |a| {
             a.tabs[0].run.as_ref().is_some_and(|r| r.edit.is_some())
         });
@@ -2275,6 +2281,7 @@ fn large_results_and_all_engines() {
     for i in 0..frames {
         h.hover_at(egui::pos2(grid.x, grid.y + 200.0));
         h.event(egui::Event::MouseWheel {
+            source: egui::MouseWheelSource::Unknown,
             unit: egui::MouseWheelUnit::Line,
             delta: egui::vec2(0.0, if i % 20 == 19 { 5000.0 } else { -40.0 }),
             modifiers: Modifiers::NONE,

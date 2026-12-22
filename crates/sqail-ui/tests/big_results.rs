@@ -181,6 +181,7 @@ fn mssql_million_rows() {
     for i in 0..n {
         h.hover_at(egui::pos2(grid.x, grid.y + 200.0));
         h.event(egui::Event::MouseWheel {
+            source: egui::MouseWheelSource::Unknown,
             unit: egui::MouseWheelUnit::Line,
             delta: egui::vec2(0.0, if i % 20 == 19 { 5000.0 } else { -40.0 }),
             modifiers: Modifiers::NONE,

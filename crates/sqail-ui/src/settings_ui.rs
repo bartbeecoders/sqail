@@ -58,7 +58,7 @@ pub fn show(ctx: &egui::Context, app: &mut SqailApp) {
     };
     let before = app.settings.clone();
     let mut close = false;
-    let resp = Modal::new(Id::new("settings")).show(ctx, |ui| {
+    let resp = Modal::new(Id::unique("settings")).show(ctx, |ui| {
         ui.set_width(680.0);
         ui.heading("Settings");
         ui.add_space(4.0);

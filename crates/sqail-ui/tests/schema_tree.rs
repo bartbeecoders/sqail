@@ -281,6 +281,7 @@ fn filter_reveals_matches() {
             primary_key: false,
             identity: None,
             generated: None,
+            comment: None,
         }]),
     );
     h.run_steps(2);
@@ -665,6 +666,7 @@ fn clicked_row_is_selected() {
             primary_key: false,
             identity: None,
             generated: None,
+            comment: None,
         }]),
     );
     h.run_steps(2);

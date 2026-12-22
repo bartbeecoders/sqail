@@ -325,7 +325,12 @@ or XML plan.
   TSV, which pastes straight into a spreadsheet: a value holding a tab, a
   line break or a `"` is wrapped in double quotes (with `"` doubled), the way
   Excel and LibreOffice expect, and NULL is an empty field. Ctrl+Shift+C
-  includes the column names. Right-click for *Copy*, *Copy with headers*, *Copy row*,
+  includes the column names.
+* Once you have clicked into the grid, the keyboard moves the selected
+  cell: the arrow keys, PageUp/PageDown, Home/End (first/last column) and
+  Ctrl+Home/Ctrl+End (first/last row; Ctrl+arrow keys jump to the edge too).
+  Hold Shift to extend the selection. The grid scrolls to keep the cell in
+  view. Right-click for *Copy*, *Copy with headers*, *Copy row*,
   *Copy column* or *Copy table*. A copy stops after 50 000 rows and says so;
   export the result for the rest.
 * Click the **▲▼** on a column header to sort (ascending, then descending,
@@ -365,9 +370,28 @@ or XML plan.
   statement just reads: when it writes, or sqail can't tell which statement
   produced the result, it refuses and asks you to run the `SELECT` on its own
   first. A session runs one query at a time, so runs in that tab wait until
-  the export finishes.
+  the export finishes. When the file holds fewer rows than the query
+  returns, the notice says so in red: a shown result that stopped at your
+  row limit points you to *Whole query*, and a whole-query export that
+  stopped at `limits.max_rows` points you to that service setting.
+  Each format keeps values exact: SQL `INSERT`s quote anything that isn't
+  plain digits (a `numeric` `NaN` becomes `'NaN'`) and insert into the
+  result's table when it comes from a single table (`exported` otherwise);
+  Excel gets numbers and dates as real number and date cells, but integers
+  and decimals with more than 15 significant digits, times finer than a
+  millisecond and values with a time zone as text, so no digit is lost; JSON
+  columns are written as JSON, not as strings. CSV files can start with a
+  UTF-8 BOM and write NULL as a marker such as `NULL` (Settings → Queries).
+  The file is written under a temporary name and only replaces the target
+  when the export succeeds, so a failed export leaves no partial file.
 * **✎ Edit data** is available when a result comes from a single table with a
-  primary key. Edit cells (double-click or F2), add rows and delete rows. The
+  primary key. Edit cells (double-click, F2 or Enter, or just start typing),
+  add rows and delete rows. In a cell's editor, Enter commits and moves down,
+  Tab and Shift+Tab commit and move to the next or previous cell, and Esc
+  cancels. Ctrl+V pastes a block copied from a spreadsheet or the grid into
+  the cells from the selected one on, adding rows when it runs past the
+  end; a single value fills every selected cell. Pasted empty fields become
+  NULL (DEFAULT in a new row), and read-only columns are skipped. The
   changes are shown as SQL before **Apply** runs them, all or none, in the
   tab's session: the same table the result came from, even after
   `SET search_path`, `USE` or with a temp table of the same name, and with
@@ -385,7 +409,13 @@ or XML plan.
   which opens empty, stays NULL. On PostgreSQL an unquoted table
   name is folded to lower case, as the server does (`FROM Customers` edits
   `customers`). While editing, copying copies what the grid shows: the
-  pending values and the new rows.
+  pending values and the new rows. Columns
+  the database fills are read-only and left out of new rows: identity
+  columns it always numbers (SQL Server `IDENTITY`, PostgreSQL `GENERATED
+  ALWAYS AS IDENTITY`), generated or computed columns, and SQL Server
+  `rowversion`. The column header's tooltip says why. A PostgreSQL
+  `BY DEFAULT` identity and SQLite's `INTEGER PRIMARY KEY` stay editable;
+  leave them empty in a new row to get the next number.
 * Messages (`RAISERROR`, `RAISE NOTICE`, `PRINT`) and row counts appear in the
   *Messages* tab, in the order the server sent them, between the results.
   On SQL Server every statement reports its row count (unless
@@ -403,11 +433,29 @@ panel on the right collapses the same way (**»**, Ctrl+Shift+A), and both
 remember their state.
 
 * **Connections:** a tree of schemas, tables, views, columns, indexes, foreign
-  keys and routines, loaded lazily. Right-click a table for *SELECT top 100*,
+  keys and routines, loaded lazily. Columns show their type and whether they
+  are an *identity* (*rowid* on SQLite) or *generated*. Right-click a table for *SELECT top 100*,
   *Design table…*, *Import CSV…*, *Script CREATE*, *Drop table…* or *Copy
   name*. *Import CSV* reads binary columns as `0x` + hex, the way CSV
   export writes them, and stops (changing nothing) at a value that isn't
-  valid hex. Right-click a routine for *Script definition* or *Copy name*.
+  valid hex. The import guesses the delimiter (comma, semicolon, tab or
+  pipe) and the encoding (UTF-8, UTF-16 or Windows-1252, from the byte
+  order mark or the bytes); both can be changed in the dialog. A row with
+  more or fewer fields than the header is an error naming its line in the
+  file, and *Cancel* stops a running import. The import runs in one
+  transaction, so an error or *Cancel* leaves the table unchanged.
+  Right-click a routine for *Script definition*, *Copy name*
+  (schema-qualified, quoted where needed) or *Drop function…* / *Drop procedure…*; views
+  have *Drop view…*. Each drop asks first, like *Drop table…*.
+  Materialized views, PostgreSQL foreign tables and partitioned tables are
+  marked as such; partitions are listed under their parent table
+  (*Partitions*), not with the tables. *Design table…* is offered only for
+  plain tables. PostgreSQL overloads are listed with their argument types,
+  and *Script definition* and *Drop* act on that one overload. Sequences,
+  user-defined types and SQL Server synonyms have groups of their own under
+  the schema, and triggers are listed under their table (*Triggers*).
+  Switching the database of a SQL Server connection from the tree is not
+  supported yet: make a connection per database.
   *Script CREATE* on a table writes columns with their identity, computed
   or generated definition, defaults, collations, keys, unique, check and
   foreign-key constraints (with their `ON DELETE`/`ON UPDATE` actions) and
@@ -424,10 +472,27 @@ remember their state.
   blank line (or below the text) a table or view becomes a formatted
   `SELECT` of all its columns. A procedure becomes `EXEC name` on SQL
   Server or `CALL name()` on Postgres, and a function becomes
-  `SELECT name();`. Names that need it are quoted, here and wherever sqail
+  `SELECT name();`. A function that returns a table (a SQL Server
+  table-valued function, a PostgreSQL set-returning function) is marked
+  *table* in the tree and becomes `SELECT * FROM name();`. Names that need it are quoted, here and wherever sqail
   writes SQL for you (completion, the table designer): mixed case, special
   characters, and every word the engine reserves, such as `"user"` or
   `"position"` on PostgreSQL.
+  The filter box above the tree matches table, view and routine names, and
+  column names of tables whose columns are already loaded. While it is
+  set, every schema, group and table with a match opens (also one you
+  closed before), and schemas without a match are hidden. On PostgreSQL
+  and SQL Server the first filter loads every schema's tables and routines
+  in one request each. Long lists only draw the rows on screen, so a
+  schema with thousands of tables scrolls smoothly.
+  The tree is cached. When SQL run in a query tab changes the schema
+  (`CREATE`, `ALTER`, `DROP`, `SELECT … INTO`, `sp_rename`, …), the
+  connection's tree is reloaded; in a manual-commit tab that happens when
+  the transaction ends. DDL hidden in a string (`EXEC('…')`) or a
+  procedure is not noticed: right-click a schema, its *Tables*, *Views* or
+  *Routines*, or a table for *Refresh*, or a connection for *Refresh
+  schema*.
+  Clicking a row, with either button, highlights it as the selected one.
 * **History:** every query you ran, with its connection, duration and row
   count. Filter it, open an entry in a new tab, or clear it (*Clear* asks
   first). The last 5 000 entries are kept.
@@ -445,7 +510,16 @@ be open at once. Pages:
 
 * **Columns:** name, type (type it, or pick a common one from ⏷), whether it
   allows NULL, and the default as an SQL expression (`0`, `'none'`,
-  `now()`). Tick *Key* to put a column in the primary key. Rows you added
+  `now()`). The menu in front of the default makes a column an *identity*
+  (numbered by the database: `BY DEFAULT` or `ALWAYS` on PostgreSQL,
+  `IDENTITY` on SQL Server) or *generated* (computed from an expression;
+  *Stored*, on SQL Server *Persisted*, keeps the values on disk). An
+  existing PostgreSQL column can become an identity or stop being one, and
+  a generated column can get a new expression (PostgreSQL 17 or later) or
+  become an ordinary column with its values kept. SQL Server can't change
+  either on an existing column, and the menu says so: drop the column and
+  add a new one. On SQLite a lone `INTEGER PRIMARY KEY` is shown as
+  *rowid*. Tick *Key* to put a column in the primary key. Rows you added
   are marked *new*, edited ones *changed*; removed columns are listed under
   *Dropped* and can be restored until you apply. Column order can be changed
   only for a new table.
@@ -481,14 +555,30 @@ Good to know:
   re-created without it); an index whose filter uses the column is dropped.
 * SQL Server: changing a column's type or NULL-ness re-creates the indexes
   that use it (as a key, included or in the filter) and the key on it, and a
-  default is dropped and re-added by its generated name. *Open in editor*
-  gives a script that runs as one batch.
+  default is dropped and re-added by its generated name. `CHECK`
+  constraints and the table's own foreign keys on such a column (or on a
+  renamed one, for `CHECK`) are dropped and added back too. *Open in
+  editor* gives a script that runs as one batch.
+* PostgreSQL: changing a column's type drops its default first and sets the
+  new one (or the old one again) afterwards, so a default that can't be
+  cast to the new type (`''` to `integer`) doesn't stop the change.
+* Foreign keys of other tables that reference this one are dropped and
+  added back, with their actions and options, when the key they use is
+  re-created with the same columns. Changes they couldn't follow are
+  refused before anything runs, with the keys named: dropping a referenced
+  column, changing the columns of a referenced key, or (SQL Server, which
+  wants the same type on both sides) changing a referenced column's type.
+* Columns a generated or computed column uses can't be dropped or change
+  type while it exists (nor be renamed, on SQL Server); the designer says
+  which column is in the way. Dropping both together works.
+* SQL Server and SQLite: a column a `CHECK` constraint uses can't be
+  dropped until the constraint is.
 * SQLite can change only a few things in place (renames, adding and dropping
   columns, indexes). Anything else (a type, NULL-ness, a default, the
   primary key) rebuilds the table: the rows are copied into a new table
-  that replaces the old one. Triggers on the table are dropped, and `CHECK`
-  constraints, `AUTOINCREMENT` and foreign-key actions are not carried
-  over; the review says so before you apply.
+  that replaces the old one, with its `CHECK` constraints and foreign keys
+  (actions included). Triggers on the table are dropped and `AUTOINCREMENT`
+  is not carried over; the review says so before you apply.
 
 ## AI assistant
 
@@ -507,16 +597,31 @@ most last quarter?"* or *"Why is the query in my editor slow?"*. The answer
 streams in. Each query it proposes gets **Insert** (at the cursor in the
 editor), **New tab** and **Copy** buttons. Follow-up questions continue the
 same conversation; **New chat** starts over. Enter sends, Shift+Enter adds a
-line. *Include editor SQL* sends the active tab's SQL along with your question.
+line. *Include editor SQL* sends the SQL you selected in the active tab, or
+else the statement at the cursor, along with your question (at most 8,000
+characters; the assistant is told when it was cut off), and, when the tab's
+last run failed, that run's SQL and error. Answers show headings, lists and
+tables.
+
+When a query fails, **Ask assistant** next to *Failed* in the results bar
+opens the assistant and asks why, sending the query and its error.
 
 A conversation stays on the connection of the tab that was active when it
-started (shown under the title). The assistant can:
+started (shown under the title). When the active tab is on another
+connection, its SQL is not sent (the conversation says so) and **Insert** is
+off; use **New tab**, which opens on the chat's connection, or start a new
+chat. The assistant can:
 
 | Tool | What it does |
 |---|---|
-| `list_schemas`, `list_tables` | See what's in the database |
+| `list_schemas`, `list_tables` | See what's in the database (`list_tables` takes a name pattern and lists at most 200 tables unless asked for more, up to 1,000; on a large database without a schema or pattern it gives the number of tables per schema) |
 | `describe_table` | Columns, types, keys, indexes and foreign keys |
-| `run_query` | Run **one read-only statement** and see up to 100 rows |
+| `run_query` | Run **one read-only statement** and see up to 100 rows (`max_rows`, at most 1,000) |
+| `explain_query` | The estimated plan of one read-only statement, without running it (no `ANALYZE`) |
+
+Each tool result is kept under 40,000 characters, with at most 50 columns and
+200 characters per value; the assistant is told what was left out, so it can
+ask for less.
 
 Each tool call shows up in the conversation; click it to see the SQL and the
 result.
@@ -527,10 +632,21 @@ result.
 admin commands, multiple statements, unfinished strings or comments and
 functions with side effects (also when the name is quoted, like
 `"pg_sleep"(1)`, or written with `U&"…"` escapes) are refused. A quoted
-column or table that happens to share such a function's name is still fine. The service also refuses anything
+column or table that happens to share such a function's name is still fine. On
+PostgreSQL the assistant may only call functions the database marks `STABLE`
+or `IMMUTABLE` (plus a few harmless built-ins such as `random()` and
+`pg_relation_size()`); a query that calls a `VOLATILE` one, such as most
+user-defined functions, is refused with the function's name. This check
+needs the `TEMPORARY` privilege on the database, which every login has by
+default. The service also refuses anything
 but a single statement for the assistant. Every assistant query also runs in
 its own transaction that is always rolled back (read-only on PostgreSQL), so
-even something that slipped through would be undone. For the strongest
+even something that slipped through would be undone. On SQL Server, locking
+table hints (`TABLOCKX`, `HOLDLOCK`, `UPDLOCK`, …) and `NEXT VALUE FOR` are
+refused, and assistant queries take no shared locks (`SNAPSHOT` isolation
+where the database allows it, else `READ UNCOMMITTED`, which can show
+changes another session hasn't committed yet) and give up after waiting five
+seconds for a lock, so they don't hold up other users. For the strongest
 guarantee, point the assistant at a connection whose login can only read
 (see [security](security.md)). The CLI gets no other tools: no shell, no files, no web.
 When you ask for changes, it writes the SQL for you to review and run
@@ -548,10 +664,23 @@ allowed to share with them.
 | `provider` | `"claude_code"` | or `"grok"` |
 | `claude_path`, `grok_path` | found on `PATH` | Full path to the CLI |
 | `claude_model`, `grok_model` | the CLI's default | e.g. `"sonnet"` |
-| `max_rows` | `100` | Most rows one assistant query returns to the model |
+| `max_rows` | `100` | Most rows one assistant query returns to the model (1–1,000) |
 
 On Windows, sqail uses the native `grok.exe` behind npm's `grok.cmd`. If it
 can't find it, set `grok_path`.
+
+**When a turn fails** the conversation shows why, in red:
+
+* *sqail's database tools did not start* — the CLI could not start `sqail mcp`.
+  sqail runs it once itself and shows its error (service not running, token
+  rejected, connection deleted, …).
+* *No answer received* — the CLI ended without an answer; its output and the
+  end of its error output follow.
+* *printed nothing for 5 minutes* — the CLI went quiet (for example, it waits
+  for a sign-in in a terminal), so sqail stopped it. A turn also stops after
+  30 minutes.
+* *This chat's connection … is no longer available* — the connection was
+  deleted, or sqail is connected to another service. Start a **New chat**.
 
 ## Settings
 
@@ -563,7 +692,7 @@ window. Changes apply right away and are saved to `settings.toml`.
 | Appearance | **Theme**, **interface size** (75–200 %), **editor font size** |
 | Editor | Complete while typing; formatter keyword case and indent (2 or 4 spaces) |
 | Tabs | Pinned tabs on a separate row. **Ask before closing a tab with unsaved changes** (on by default). Off, such a tab closes at once and its changes are lost. A tab with an open transaction always asks, because closing it rolls the transaction back. |
-| Queries | Row limit per result set |
+| Queries | Row limit per result set; multi-line rows; CSV export: write a UTF-8 BOM (on by default on Windows, so Excel reads accented text correctly) and the text written for NULL (empty by default) |
 | Service | Start the local service when sqail starts |
 | AI assistant | Provider, model and program path per provider, rows shown to the model, sending the active tab's SQL |
 
@@ -603,7 +732,7 @@ dialog. (A bad `tokens.toml` is set aside the same way and logged.) Fix the
 `.bad` file and rename it back while sqail is closed to get your services,
 tabs or snippets back. Out-of-range values in `settings.toml` are brought
 into the range the Settings window offers: interface size 75–200 %, font
-size 9–28, indent 2–4, assistant rows 1–10,000, row limit at least 1 (its
+size 9–28, indent 2–4, assistant rows 1–1,000, row limit at least 1 (its
 upper bound is the service's).
 
 Only one sqail runs per settings folder: starting a second one shows

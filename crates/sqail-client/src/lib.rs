@@ -577,6 +577,35 @@ impl Client {
         .await
     }
 
+    /// Foreign keys in any table that reference `table`. A service older
+    /// than this call answers 404.
+    pub async fn referencing_keys(
+        &self,
+        id: Uuid,
+        schema: Option<&str>,
+        table: &str,
+    ) -> Result<Vec<ReferencingKey>> {
+        self.get(&Self::schema_path(
+            id,
+            "schema/referencing-keys",
+            schema,
+            Some(table),
+        ))
+        .await
+    }
+
+    /// A table's CHECK constraints. A service older than this call
+    /// answers 404.
+    pub async fn checks(
+        &self,
+        id: Uuid,
+        schema: Option<&str>,
+        table: &str,
+    ) -> Result<Vec<CheckInfo>> {
+        self.get(&Self::schema_path(id, "schema/checks", schema, Some(table)))
+            .await
+    }
+
     pub async fn privileges(
         &self,
         id: Uuid,
@@ -599,6 +628,27 @@ impl Client {
 
     pub async fn ddl(&self, id: Uuid, schema: Option<&str>, name: &str) -> Result<Ddl> {
         self.get(&Self::schema_path(id, "ddl", schema, Some(name)))
+            .await
+    }
+
+    /// [`Self::ddl`] of one PostgreSQL overload, picked by its identity
+    /// arguments ([`RoutineInfo::arguments`]).
+    pub async fn routine_ddl(
+        &self,
+        id: Uuid,
+        schema: Option<&str>,
+        name: &str,
+        arguments: &str,
+    ) -> Result<Ddl> {
+        let path = Self::schema_path(id, "ddl", schema, Some(name));
+        self.get(&format!("{path}&arguments={}", encode(arguments)))
+            .await
+    }
+
+    /// Sequences, user-defined types, synonyms and triggers. Services older
+    /// than this client answer 404.
+    pub async fn objects(&self, id: Uuid, schema: Option<&str>) -> Result<Vec<SchemaObject>> {
+        self.get(&Self::schema_path(id, "schema/objects", schema, None))
             .await
     }
 

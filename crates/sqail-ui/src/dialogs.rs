@@ -1811,11 +1811,15 @@ pub struct ImportForm {
     table: String,
     path: std::path::PathBuf,
     preview: crate::transfer::CsvPreview,
+    /// The file can't be read with the chosen delimiter or encoding.
+    preview_error: Option<String>,
     has_header: bool,
     empty_is_null: bool,
     columns: Option<Result<Vec<sqail_client::proto::ColumnInfo>, String>>,
     mapping: Vec<Option<usize>>,
     pub busy: bool,
+    /// Set by Cancel: the running import stops and rolls back.
+    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
     pub progress: u64,
     pub result: Option<Result<u64, String>>,
 }
@@ -1836,11 +1840,13 @@ impl ImportForm {
             table,
             path,
             preview,
+            preview_error: None,
             has_header: true,
             empty_is_null: true,
             columns: None,
             mapping: Vec::new(),
             busy: false,
+            cancel: Default::default(),
             progress: 0,
             result: None,
         }
@@ -1869,17 +1875,47 @@ fn import(ctx: &egui::Context, app: &mut SqailApp) {
                 .monospace()
                 .weak(),
         );
-        ui.horizontal(|ui| {
-            reheader = ui
-                .checkbox(&mut form.has_header, "First row is a header")
-                .changed();
-            ui.checkbox(&mut form.empty_is_null, "Empty fields are NULL");
-            let d = match form.preview.delimiter {
-                b'\t' => "tab".to_string(),
-                b => (b as char).to_string(),
-            };
-            ui.label(RichText::new(format!("delimiter: {d}")).weak());
+        ui.add_enabled_ui(!form.busy, |ui| {
+            ui.horizontal(|ui| {
+                reheader |= ui
+                    .checkbox(&mut form.has_header, "First row is a header")
+                    .changed();
+                ui.checkbox(&mut form.empty_is_null, "Empty fields are NULL");
+            });
+            ui.horizontal(|ui| {
+                let label = ui.label("Delimiter");
+                egui::ComboBox::from_id_salt("import_delimiter")
+                    .selected_text(crate::transfer::delimiter_label(form.preview.delimiter))
+                    .show_ui(ui, |ui| {
+                        for d in crate::transfer::DELIMITERS {
+                            reheader |= ui
+                                .selectable_value(
+                                    &mut form.preview.delimiter,
+                                    d,
+                                    crate::transfer::delimiter_label(d),
+                                )
+                                .changed();
+                        }
+                    })
+                    .response
+                    .labelled_by(label.id);
+                let label = ui.label("Encoding");
+                egui::ComboBox::from_id_salt("import_encoding")
+                    .selected_text(form.preview.encoding.label())
+                    .show_ui(ui, |ui| {
+                        for e in crate::transfer::Encoding::ALL {
+                            reheader |= ui
+                                .selectable_value(&mut form.preview.encoding, e, e.label())
+                                .changed();
+                        }
+                    })
+                    .response
+                    .labelled_by(label.id);
+            });
         });
+        if let Some(e) = &form.preview_error {
+            ui.colored_label(Color32::from_rgb(0xd6, 0x45, 0x45), e);
+        }
         ui.separator();
         match &form.columns {
             None => {
@@ -1943,7 +1979,11 @@ fn import(ctx: &egui::Context, app: &mut SqailApp) {
         if form.busy {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label(format!("Imported {} rows…", form.progress));
+                if form.cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                    ui.label("Cancelling, rolling back…");
+                } else {
+                    ui.label(format!("Imported {} rows…", form.progress));
+                }
             });
         }
         match &form.result {
@@ -1963,6 +2003,7 @@ fn import(ctx: &egui::Context, app: &mut SqailApp) {
         }
         ui.horizontal(|ui| {
             let ready = !form.busy
+                && form.preview_error.is_none()
                 && form.result.as_ref().is_none_or(|r| r.is_err())
                 && matches!(form.columns, Some(Ok(_)))
                 && form.mapping.iter().any(Option::is_some);
@@ -1972,10 +2013,17 @@ fn import(ctx: &egui::Context, app: &mut SqailApp) {
             {
                 start = true;
             }
-            if ui
-                .add_enabled(!form.busy, egui::Button::new("Close"))
-                .clicked()
-            {
+            if form.busy {
+                let cancelling = form.cancel.load(std::sync::atomic::Ordering::Relaxed);
+                if ui
+                    .add_enabled(!cancelling, egui::Button::new("Cancel"))
+                    .on_hover_text("Stop the import; nothing is imported")
+                    .clicked()
+                {
+                    form.cancel
+                        .store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+            } else if ui.button("Close").clicked() {
                 close = true;
             }
         });
@@ -1983,10 +2031,22 @@ fn import(ctx: &egui::Context, app: &mut SqailApp) {
     if resp.should_close() && !form.busy {
         close = true;
     }
-    if reheader && let Ok(p) = crate::transfer::preview_csv(&form.path, form.has_header) {
-        form.preview = p;
-        if let Some(Ok(cols)) = &form.columns {
-            form.mapping = crate::transfer::auto_map(&form.preview.headers, cols);
+    if reheader {
+        let (delimiter, encoding) = (form.preview.delimiter, form.preview.encoding);
+        match crate::transfer::preview_csv(
+            &form.path,
+            form.has_header,
+            Some(delimiter),
+            Some(encoding),
+        ) {
+            Ok(p) => {
+                form.preview = p;
+                form.preview_error = None;
+                if let Some(Ok(cols)) = &form.columns {
+                    form.mapping = crate::transfer::auto_map(&form.preview.headers, cols);
+                }
+            }
+            Err(e) => form.preview_error = Some(format!("{e:#}")),
         }
     }
     if start
@@ -2004,11 +2064,14 @@ fn import(ctx: &egui::Context, app: &mut SqailApp) {
             mapping: form.mapping.clone(),
             has_header: form.has_header,
             delimiter: form.preview.delimiter,
+            encoding: form.preview.encoding,
             empty_is_null: form.empty_is_null,
         };
         let path = form.path.clone();
+        form.cancel = Default::default();
+        let cancel = form.cancel.clone();
         app.worker.spawn(move |sink| async move {
-            let res = crate::transfer::import_csv(&client, &path, &spec, |n| {
+            let res = crate::transfer::import_csv(&client, &path, &spec, &cancel, |n| {
                 sink.send(Msg::ImportProgress(n))
             })
             .await;
@@ -2117,11 +2180,47 @@ fn apply_edits(ctx: &egui::Context, app: &mut SqailApp) {
 
 // ------------------------------------------------------------- drop table --
 
+/// What a [`DropTable`] dialog drops.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DropKind {
+    Table,
+    ForeignTable,
+    View,
+    MaterializedView,
+    /// PostgreSQL `arguments` pick one overload.
+    Function {
+        arguments: Option<String>,
+    },
+    Procedure {
+        arguments: Option<String>,
+    },
+}
+
+impl DropKind {
+    pub fn noun(&self) -> &'static str {
+        match self {
+            DropKind::Table => "table",
+            DropKind::ForeignTable => "foreign table",
+            DropKind::View => "view",
+            DropKind::MaterializedView => "materialized view",
+            DropKind::Function { .. } => "function",
+            DropKind::Procedure { .. } => "procedure",
+        }
+    }
+
+    pub fn is_routine(&self) -> bool {
+        matches!(self, DropKind::Function { .. } | DropKind::Procedure { .. })
+    }
+}
+
+/// Confirm dropping a table, view or routine.
 pub struct DropTable {
     pub connection: Uuid,
     pub engine: sqail_client::proto::Engine,
     pub schema: String,
+    /// The table's (view's, routine's) name.
     pub table: String,
+    pub kind: DropKind,
     /// Postgres: also drop views and foreign keys that depend on the table.
     pub cascade: bool,
     pub busy: bool,
@@ -2135,19 +2234,60 @@ impl DropTable {
         schema: String,
         table: String,
     ) -> Self {
+        Self::object(connection, engine, schema, table, DropKind::Table)
+    }
+
+    pub fn object(
+        connection: Uuid,
+        engine: sqail_client::proto::Engine,
+        schema: String,
+        name: String,
+        kind: DropKind,
+    ) -> Self {
         Self {
             connection,
             engine,
             schema,
-            table,
+            table: name,
+            kind,
             cascade: false,
             busy: false,
             error: None,
         }
     }
 
-    fn sql(&self) -> String {
-        crate::designer::model::drop_table(self.engine, &self.schema, &self.table, self.cascade)
+    pub fn sql(&self) -> String {
+        use sqail_client::proto::Engine;
+        let pg = self.engine == Engine::Postgres;
+        let keyword = match &self.kind {
+            DropKind::Table => {
+                return crate::designer::model::drop_table(
+                    self.engine,
+                    &self.schema,
+                    &self.table,
+                    self.cascade,
+                );
+            }
+            DropKind::ForeignTable => "FOREIGN TABLE",
+            DropKind::View => "VIEW",
+            DropKind::MaterializedView => "MATERIALIZED VIEW",
+            DropKind::Function { .. } => "FUNCTION",
+            DropKind::Procedure { .. } => "PROCEDURE",
+        };
+        let mut sql = format!(
+            "DROP {keyword} {}",
+            crate::sql::qualified_name(self.engine, Some(&self.schema), &self.table)
+        );
+        if let DropKind::Function { arguments: Some(a) }
+        | DropKind::Procedure { arguments: Some(a) } = &self.kind
+            && pg
+        {
+            sql.push_str(&format!("({a})"));
+        }
+        if self.cascade && pg {
+            sql.push_str(" CASCADE");
+        }
+        sql
     }
 }
 
@@ -2159,13 +2299,19 @@ fn drop_table(ctx: &egui::Context, app: &mut SqailApp) {
     let mut close = false;
     let resp = Modal::new(Id::new("drop_table")).show(ctx, |ui| {
         ui.set_width(480.0);
-        ui.heading(format!("Drop table {}?", d.table));
-        ui.label("The table and all its rows are deleted. This cannot be undone.");
+        ui.heading(format!("Drop {} {}?", d.kind.noun(), d.table));
+        if d.kind == DropKind::Table {
+            ui.label("The table and all its rows are deleted. This cannot be undone.");
+        } else {
+            ui.label("This cannot be undone.");
+        }
         if d.engine == sqail_client::proto::Engine::Postgres {
-            ui.checkbox(
-                &mut d.cascade,
-                "Also drop the views and foreign keys that depend on it (CASCADE)",
-            );
+            let what = if d.kind == DropKind::Table {
+                "Also drop the views and foreign keys that depend on it (CASCADE)"
+            } else {
+                "Also drop the objects that depend on it (CASCADE)"
+            };
+            ui.checkbox(&mut d.cascade, what);
         }
         ui.add_space(4.0);
         ui.label(RichText::new(format!("{};", d.sql())).monospace());

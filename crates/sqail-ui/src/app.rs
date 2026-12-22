@@ -1178,6 +1178,7 @@ impl SqailApp {
                             t.in_transaction = in_tx == Some(true);
                         }
                         self.record_history(tab);
+                        crate::schema::after_run(self, tab);
                     }
                 }
             }
@@ -1338,10 +1339,18 @@ impl SqailApp {
                 result,
             } => match result {
                 Ok(()) => {
+                    let kind = match &self.dialog {
+                        Dialog::DropTable(d) => d.kind.clone(),
+                        _ => crate::dialogs::DropKind::Table,
+                    };
                     self.dialog = Dialog::None;
-                    self.notify(format!("Dropped table {table}."), false);
-                    self.schema.invalidate_table(conn, &schema, &table);
-                    crate::designer::forget_table(self, conn, &schema, &table);
+                    self.notify(format!("Dropped {} {table}.", kind.noun()), false);
+                    if kind.is_routine() {
+                        self.schema.invalidate_schema(conn, &schema);
+                    } else {
+                        self.schema.invalidate_table(conn, &schema, &table);
+                        crate::designer::forget_table(self, conn, &schema, &table);
+                    }
                 }
                 Err(e) => {
                     if let Dialog::DropTable(d) = &mut self.dialog {
@@ -1377,7 +1386,7 @@ impl SqailApp {
         let Some(engine) = self.engine_of(Some(conn)) else {
             return;
         };
-        match crate::transfer::preview_csv(&path, true) {
+        match crate::transfer::preview_csv(&path, true, None, None) {
             Ok(preview) => {
                 self.dialog = Dialog::Import(Box::new(crate::dialogs::ImportForm::new(
                     conn,
@@ -1591,6 +1600,20 @@ impl SqailApp {
             })
             .collect();
         let file_name = format!("{stem}.{}", format.extension());
+        let mut opts = crate::transfer::ExportOptions {
+            table: None,
+            csv_bom: self.settings.export_csv_bom,
+            csv_null: self.settings.export_csv_null.clone(),
+        };
+        if let crate::results::Pane::Result(i) = run.pane {
+            opts.table = crate::transfer::insert_target(
+                &run.sql,
+                engine,
+                i,
+                run.results.len(),
+                !(run.failed || run.cancelled),
+            );
+        }
         let pick = move || async move {
             rfd::AsyncFileDialog::new()
                 .add_filter(format.label(), &[format.extension()])
@@ -1655,13 +1678,16 @@ impl SqailApp {
                     }
                 };
                 let cols = Some(columns.as_slice());
-                let res =
-                    export_query(&client, on, engine, &sql, cols, &path, format, progress).await;
+                let res = export_query(
+                    &client, on, engine, &sql, cols, &path, format, &opts, progress,
+                )
+                .await;
                 sink.send(match res {
-                    Ok(n) => Msg::Notice {
-                        text: format!("Exported {n} rows to {}", path.display()),
-                        error: false,
-                    },
+                    Ok(done) => {
+                        let (text, error) =
+                            crate::transfer::export_notice(done.rows, &path, done.truncated, true);
+                        Msg::Notice { text, error }
+                    }
                     Err(e) => Msg::Notice {
                         text: format!("Export failed: {e:#}"),
                         error: true,
@@ -1678,11 +1704,12 @@ impl SqailApp {
             };
             let Some(rs) = run.results.get(i) else { return };
             let (columns, cells) = (rs.columns.clone(), rs.cells().to_vec());
+            let truncated = rs.truncated;
             self.worker.spawn(move |sink| async move {
                 let Some(path) = pick().await else { return };
                 let res = tokio::task::spawn_blocking(move || {
                     let width = columns.len().max(1);
-                    let mut ex = Exporter::create(&path, format, columns, engine, "exported")?;
+                    let mut ex = Exporter::create(&path, format, columns, engine, &opts)?;
                     for r in cells.chunks(width) {
                         ex.row(r)?;
                     }
@@ -1690,10 +1717,11 @@ impl SqailApp {
                 })
                 .await;
                 sink.send(match res {
-                    Ok(Ok((n, path))) => Msg::Notice {
-                        text: format!("Exported {n} rows to {}", path.display()),
-                        error: false,
-                    },
+                    Ok(Ok((n, path))) => {
+                        let (text, error) =
+                            crate::transfer::export_notice(n, &path, truncated, false);
+                        Msg::Notice { text, error }
+                    }
                     Ok(Err(e)) => Msg::Notice {
                         text: format!("Export failed: {e:#}"),
                         error: true,
@@ -2274,7 +2302,13 @@ impl SqailApp {
             }
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.label(
+                    RichText::new(concat!("sqail ", env!("CARGO_PKG_VERSION")))
+                        .small()
+                        .weak(),
+                );
                 if let Some(tab) = self.tabs.get(self.active) {
+                    ui.separator();
                     let (line, col) = tab.line_col();
                     ui.label(
                         RichText::new(format!("Ln {line}, Col {col}"))
@@ -2576,6 +2610,9 @@ impl SqailApp {
         }
         if grid_out.cancel {
             self.cancel_run(idx);
+        }
+        if grid_out.ask_assistant {
+            self.assistant_ask_about_error(idx);
         }
         if let Some(v) = grid_out.view {
             self.viewer = Some(v);

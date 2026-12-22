@@ -20,6 +20,9 @@ impl Catalog for Fake {
             schema: Some("public".into()),
             name: n.into(),
             kind: TableKind::Table,
+            foreign: false,
+            partitioned: false,
+            partition_of: None,
         };
         Some(vec![t("orders"), t("customers")])
     }
@@ -31,6 +34,7 @@ impl Catalog for Fake {
             nullable: true,
             default: None,
             primary_key: false,
+            ..Default::default()
         };
         Some(match table {
             "orders" => vec![c("id"), c("customer_id"), c("status")],

@@ -139,6 +139,7 @@ fn named_column(name: String) -> ColumnInfo {
         nullable: true,
         default: None,
         primary_key: false,
+        ..Default::default()
     }
 }
 
@@ -1030,6 +1031,7 @@ mod tests {
             nullable: !pk,
             default: None,
             primary_key: pk,
+            ..Default::default()
         }
     }
 
@@ -1042,6 +1044,9 @@ mod tests {
                 schema: Some(schema.into()),
                 name: n.into(),
                 kind: TableKind::Table,
+                foreign: false,
+                partitioned: false,
+                partition_of: None,
             };
             Some(match schema {
                 "sales" => vec![t("orders"), t("customers")],
@@ -1069,6 +1074,7 @@ mod tests {
                     ref_schema: Some("sales".into()),
                     ref_table: "customers".into(),
                     ref_columns: vec!["id".into()],
+                    ..Default::default()
                 }],
                 _ => vec![],
             })

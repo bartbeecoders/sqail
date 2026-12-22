@@ -7,8 +7,46 @@ the Tauri app that came before it (0.x) lives in `sqail-legacy/`.
 
 ## Unreleased
 
+## 1.5.0 — 2026-12-23
+
 ### sqail
 
+- **Keyboard and paste in the result grid.** Arrows, Page Up / Down, Home and
+  End move the selected cell, and Shift extends the selection. While editing
+  data, typing starts an edit, Enter and Tab commit and move on, and Ctrl+V
+  pastes a block from a spreadsheet, adding rows where needed (#169).
+- **Copy keeps values intact.** A single cell copies its exact value. In a
+  range, values with tabs, line breaks or quotes are quoted the way Excel and
+  LibreOffice expect, so they paste into the right cells (#166).
+- **Exact exports.** Excel gets real dates, and numbers it can't hold exactly
+  stay text; JSON columns are embedded as JSON; SQL `INSERT`s name the source
+  table. New CSV settings: a UTF-8 BOM (on by default on Windows) and the text
+  for NULL. A failed export no longer leaves a partial file (#167).
+- **Export says when rows are missing** because a row limit was reached, and
+  how to get them all (#165).
+- **CSV import** lets you choose the delimiter and encoding, reports a row
+  with too few or too many fields by its line number instead of filling in
+  NULLs, and can be cancelled (#168).
+- **Schema tree.** The filter opens every node with a match, also matches
+  loaded column names, and stays fast with thousands of tables. The tree
+  reloads after DDL run in a query tab, and one schema or table can be
+  refreshed. New in the tree: sequences, user-defined types, synonyms and
+  triggers; *Drop* for views and routines; PostgreSQL overloads one by one;
+  partitions under their parent table. Table-valued functions drag as
+  `SELECT * FROM f()` (#176).
+- **The selected row in the connection tree is highlighted**, whether you
+  click or right-click it (#263).
+- **The status bar shows sqail's version** at the right (#263).
+- **Assistant: plans and better context.** It can read a query's estimated
+  plan, and gets your selection or the statement at the cursor plus the last
+  error, instead of the whole tab. **Ask assistant** next to *Failed* asks why
+  a query failed. Answers show headings, lists and tables (#181).
+- **Assistant: stays on its connection.** SQL from a tab on another
+  connection is not sent, and *Insert* is off there (#183).
+- **Assistant: says why it failed.** A turn that fails or returns nothing
+  shows the reason, and one that hangs is stopped (#180).
+- **Assistant: bounded tool output.** Large results and table lists are cut
+  with a note; the row setting is limited to 1–1,000 (#182).
 - **Fix:** sorting a result column that mixes numbers and text (`9`, `10`,
   `5a`) no longer crashes the editor; numbers sort first, numerically, then
   the rest alphabetically (#161).
@@ -67,9 +105,45 @@ the Tauri app that came before it (0.x) lives in `sqail-legacy/`.
   more admin functions that a read-only transaction doesn't stop (#178).
 - Floats in the result grid print like psql: exponents for very large and
   very small values, `NaN` and `Infinity` (#151).
+- **Fix:** the assistant and *Export whole result* no longer refuse queries
+  that use names like `cluster`, `copy` or `backup` (#185).
+- **Security:** on PostgreSQL the assistant can only call functions the
+  database does not mark `VOLATILE`, apart from a short list of harmless
+  built-ins. Your own functions are `VOLATILE` unless declared `STABLE` or
+  `IMMUTABLE` (#201).
+- **Security:** on SQL Server, assistant queries refuse locking hints and
+  `NEXT VALUE FOR`, wait at most 5 seconds for a lock and don't block others.
+  Without snapshot isolation they may see uncommitted changes (#179).
+- **Fix:** opening and saving a `.sql` file keeps its encoding, byte order
+  mark and line endings; UTF-16 and Windows-1252 files open (#143).
+- **Fix:** *Run statement* runs a whole T-SQL `IF … ELSE`, includes the
+  `DECLARE`s it depends on, and no longer takes in the rest of the script
+  after an unclosed parenthesis (#144).
+- **Fix:** Ctrl+Z undoes one edit at a time: a format, a completion or a few
+  words of typing, not all of them together (#145).
+- **Fix:** text typed while the save dialog is open is no longer marked as
+  saved, and *Discard* can't close another tab (#156).
+- **Fix:** a query whose connection to the service breaks no longer runs
+  forever. The status bar shows when the service is unreachable, with
+  **Reconnect**. A new tab only picks a connection by itself when there is
+  exactly one (#157).
+- **Fix:** a slow or locked OS keyring no longer freezes the window at start,
+  and autosave and long histories no longer slow it down (#158).
+- **Fix:** Ctrl+W and other editor shortcuts no longer act on the tab while
+  you type in another field, AltGr no longer triggers shortcuts, and Esc
+  closes the innermost thing first. A changed connection form and *History →
+  Clear* ask before discarding (#159).
+- **Fix:** *Edit data* finds PostgreSQL tables written with capitals
+  (`FROM Customers`), and clicking away from a NULL cell no longer turns it
+  into an empty string (#164).
 
 ### sqail-service
 
+- **PostgreSQL `COPY … TO STDOUT`** shows its output as a result.
+  `COPY … FROM STDIN` is refused with an explanation instead of breaking the
+  session (#187).
+- **New route** `GET /v1/connections/{id}/schema/objects` lists sequences,
+  types, synonyms and triggers (#176).
 - **Fix:** a query after `SET SHOWPLAN_XML ON` on SQL Server no longer
   crashes the service; the query returns its plan and a session keeps its
   connection (#147).
@@ -103,6 +177,13 @@ the Tauri app that came before it (0.x) lives in `sqail-legacy/`.
   DESC, INCLUDE, filters and clustering (#171).
 - **Security:** the bundled SQLite is updated to 3.54.1 (rusqlite 0.42),
   fixing RUSTSEC-2026-0459 (#198).
+- **Security:** `serde_json` is updated to 1.0.157 and `url` to 2.5.9, fixing
+  RUSTSEC-2026-0649, -0650, -0659 and -0592 (#259).
+- **Fix:** PostgreSQL connection errors name the host and the cause, and the
+  first query after a database restart no longer fails (#188).
+- **Fix:** `limits.body_limit_bytes` applies to queries (it was stuck at
+  2 MiB). Rows with very large values use far less memory, and a row over
+  64 MiB is cut with a warning instead of breaking the result (#186).
 
 ## 1.4.1 — 2026-11-03
 

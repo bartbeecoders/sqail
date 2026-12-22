@@ -463,7 +463,7 @@ fn arguments(req: &Request) -> Result<(Vec<String>, Option<String>)> {
 }
 
 /// `name` on PATH. On Windows also `name.exe` / `.cmd` / `.bat` (see
-/// [`launcher`] for what runs a `.cmd`).
+/// `launcher` for what runs a `.cmd`).
 pub fn find_program(name: &str) -> Option<PathBuf> {
     let exts: &[&str] = if cfg!(windows) {
         &["exe", "cmd", "bat"]

@@ -485,6 +485,7 @@ remember their state.
   procedure is not noticed: right-click a schema, its *Tables*, *Views* or
   *Routines*, or a table for *Refresh*, or a connection for *Refresh
   schema*.
+  Clicking a row, with either button, highlights it as the selected one.
 * **History:** every query you ran, with its connection, duration and row
   count. Filter it, open an entry in a new tab, or clear it (*Clear* asks
   first). The last 5 000 entries are kept.

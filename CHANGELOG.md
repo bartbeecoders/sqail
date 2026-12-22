@@ -7,7 +7,7 @@ the Tauri app that came before it (0.x) lives in `sqail-legacy/`.
 
 ## Unreleased
 
-## 1.5.0 — 2026-12-22
+## 1.5.0 — 2026-12-23
 
 ### sqail
 
@@ -34,6 +34,9 @@ the Tauri app that came before it (0.x) lives in `sqail-legacy/`.
   triggers; *Drop* for views and routines; PostgreSQL overloads one by one;
   partitions under their parent table. Table-valued functions drag as
   `SELECT * FROM f()` (#176).
+- **The selected row in the connection tree is highlighted**, whether you
+  click or right-click it (#263).
+- **The status bar shows sqail's version** at the right (#263).
 - **Assistant: plans and better context.** It can read a query's estimated
   plan, and gets your selection or the statement at the cursor plus the last
   error, instead of the whole tab. **Ask assistant** next to *Failed* asks why

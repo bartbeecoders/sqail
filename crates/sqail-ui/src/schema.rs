@@ -789,18 +789,21 @@ fn folder_node(
         });
     let salt = ("folder", name);
     let open = app.schema.reveal(header_id(ui, salt), hit);
-    let header = CollapsingHeader::new(RichText::new(name).strong())
-        .id_salt(salt)
-        .default_open(true)
-        .open(open)
-        .show(ui, |ui| {
+    let header = tree_header(
+        ui,
+        CollapsingHeader::new(RichText::new(name).strong())
+            .id_salt(salt)
+            .default_open(true)
+            .open(open),
+        |ui| {
             if members.is_empty() {
                 ui.label(RichText::new("Empty: drag connections here").weak().small());
             }
             for c in members {
                 connection_node(ui, app_ref(app, folders), client, c, filter, dark, actions);
             }
-        });
+        },
+    );
     let resp = &header.header_response;
     if let Some(conn) = conn_drop(ui, resp) {
         actions.push(Action::Move {
@@ -888,6 +891,7 @@ fn unsupported_connection_node(
     color: Color32,
     actions: &mut Vec<Action>,
 ) {
+    let select = Row::begin(ui, ("unsupported", c.id));
     let row = ui
         .horizontal(|ui| {
             let (rect, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
@@ -905,6 +909,7 @@ fn unsupported_connection_node(
         .response;
     // Clickable, so the right-click menu opens.
     let row = ui.interact(row.rect, row.id, egui::Sense::click());
+    select.end(ui, &row);
     row.on_hover_text(format!(
         "Engine '{}' is not supported by this sqail version. Update sqail to use this connection.",
         c.params.engine_name()
@@ -957,14 +962,15 @@ fn connection_node(
     let salt = ("conn", c.id);
     let hit = !filter.is_empty() && t.schema.conn_matched(c.id, sqlite, filter);
     let open = t.schema.reveal(header_id(ui, salt), hit);
-    let header = CollapsingHeader::new(title)
-        .id_salt(salt)
-        .open(open)
-        .icon(move |ui, openness, response| {
-            let center = response.rect.center();
-            ui.painter().circle_filled(center, 4.0 + openness, color);
-        })
-        .show(ui, |ui| {
+    let header = tree_header(
+        ui,
+        CollapsingHeader::new(title).id_salt(salt).open(open).icon(
+            move |ui, openness, response| {
+                let center = response.rect.center();
+                ui.painter().circle_filled(center, 4.0 + openness, color);
+            },
+        ),
+        |ui| {
             let id = c.id;
             let loaded = t.schema.get(client, t.worker, id, SchemaKey::Schemas);
             let schemas: Vec<String> = match loaded {
@@ -1002,16 +1008,20 @@ fn connection_node(
                 }
                 let salt = ("schema", id, &schema);
                 let open = t.schema.reveal(header_id(ui, salt), matched == Some(true));
-                CollapsingHeader::new(schema.clone())
-                    .id_salt(salt)
-                    .open(open)
-                    .show(ui, |ui| {
+                tree_header(
+                    ui,
+                    CollapsingHeader::new(schema.clone())
+                        .id_salt(salt)
+                        .open(open),
+                    |ui| {
                         schema_children(ui, &mut t, client, id, c.engine, &schema, filter, actions)
-                    })
-                    .header_response
-                    .context_menu(|ui| refresh_schema_item(ui, id, &schema, actions));
+                    },
+                )
+                .header_response
+                .context_menu(|ui| refresh_schema_item(ui, id, &schema, actions));
             }
-        });
+        },
+    );
     header.header_response.clone().on_hover_text(format!(
         "{engine}{}{}",
         c.environment
@@ -1161,11 +1171,13 @@ fn schema_children(
         let label = group.label();
         let salt = (label, conn, schema);
         let open = t.schema.reveal(header_id(ui, salt), !items.is_empty());
-        let header = CollapsingHeader::new(format!("{label} ({})", items.len()))
-            .id_salt(salt)
-            .default_open(group == Group::Tables)
-            .open(open)
-            .show(ui, |ui| {
+        let header = tree_header(
+            ui,
+            CollapsingHeader::new(format!("{label} ({})", items.len()))
+                .id_salt(salt)
+                .default_open(group == Group::Tables)
+                .open(open),
+            |ui| {
                 let mut step = t.schema.table_step;
                 let open_key = (conn, schema.to_string());
                 let mut open_tables = t.schema.open_tables.remove(&open_key).unwrap_or_default();
@@ -1208,7 +1220,8 @@ fn schema_children(
                     t.schema.open_tables.insert(open_key, open_tables);
                 }
                 t.schema.table_step = step;
-            });
+            },
+        );
         header.header_response.context_menu(|ui| {
             if group == Group::Tables && ui.button("New table…").clicked() {
                 actions.push(Action::NewTable {
@@ -1264,14 +1277,17 @@ fn objects_groups(
         }
         let salt = (label, conn, schema);
         let open = t.schema.reveal(header_id(ui, salt), true);
-        CollapsingHeader::new(format!("{label} ({})", list.len()))
-            .id_salt(salt)
-            .open(open)
-            .show(ui, |ui| {
+        tree_header(
+            ui,
+            CollapsingHeader::new(format!("{label} ({})", list.len()))
+                .id_salt(salt)
+                .open(open),
+            |ui| {
                 for o in list {
                     object_row(ui, engine, schema, o, icon, actions);
                 }
-            });
+            },
+        );
     }
 }
 
@@ -1285,6 +1301,7 @@ fn object_row(
     icon: &str,
     actions: &mut Vec<Action>,
 ) {
+    let row = Row::begin(ui, ("object", icon, schema, &o.table, &o.name));
     let resp = ui
         .horizontal(|ui| {
             let resp = ui.selectable_label(false, format!("{icon} {}", o.name));
@@ -1294,6 +1311,7 @@ fn object_row(
             resp
         })
         .inner;
+    row.end(ui, &resp);
     resp.context_menu(|ui| {
         if ui.button("Copy name").clicked() {
             // A trigger's name is not schema-qualified on PostgreSQL.
@@ -1329,10 +1347,10 @@ fn routines_group(
     }
     let salt = ("routines", conn, schema);
     let open = t.schema.reveal(header_id(ui, salt), hit);
-    CollapsingHeader::new("Routines")
-        .id_salt(salt)
-        .open(open)
-        .show(ui, |ui| {
+    tree_header(
+        ui,
+        CollapsingHeader::new("Routines").id_salt(salt).open(open),
+        |ui| {
             let key = SchemaKey::Routines(schema.into());
             match t.schema.get(client, t.worker, conn, key.clone()) {
                 Some(Load::Ready(SchemaData::Routines(rs))) => {
@@ -1368,9 +1386,10 @@ fn routines_group(
                 false
             });
             t.schema.leaf_step = step;
-        })
-        .header_response
-        .context_menu(|ui| refresh_schema_item(ui, conn, schema, actions));
+        },
+    )
+    .header_response
+    .context_menu(|ui| refresh_schema_item(ui, conn, schema, actions));
 }
 
 /// "Refresh" in a schema's (or its groups') menu.
@@ -1417,6 +1436,7 @@ fn routine_node(
         Some(a) => format!("{icon} {}({a})", r.name),
         None => format!("{icon} {}", r.name),
     };
+    let row = Row::begin(ui, ("routine", conn, schema, &label));
     let resp = ui
         .horizontal(|ui| {
             let resp = ui.selectable_label(false, label);
@@ -1426,6 +1446,7 @@ fn routine_node(
             resp
         })
         .inner;
+    row.end(ui, &resp);
     let resp = if kind == ObjectKind::TableFunction {
         resp.on_hover_text("Table-valued function: query it with SELECT * FROM name()")
     } else {
@@ -1494,6 +1515,81 @@ fn routine_node(
 /// The id egui gives a `CollapsingHeader` with `id_salt(salt)` drawn in `ui`.
 fn header_id(ui: &egui::Ui, salt: impl std::hash::Hash + std::fmt::Debug) -> egui::Id {
     ui.make_persistent_id(egui::IdSalt::new(salt))
+}
+
+/// Where the tree keeps its selected row.
+fn selection_id() -> egui::Id {
+    egui::Id::new("schema_tree_selected")
+}
+
+/// A tree row that can be selected: a click (either button) selects it, and
+/// the selected row is drawn highlighted over the tree's full width.
+struct Row {
+    /// Identifies the row across frames.
+    key: egui::Id,
+    /// Reserved below the row's own text; filled in by [`Row::end`].
+    background: egui::layers::ShapeIdx,
+}
+
+impl Row {
+    /// Call before drawing the row. `salt` must be unique within `ui`.
+    fn begin(ui: &egui::Ui, salt: impl std::hash::Hash + std::fmt::Debug) -> Self {
+        Self {
+            key: header_id(ui, ("row", salt)),
+            background: ui.painter().add(egui::Shape::Noop),
+        }
+    }
+
+    /// Call after drawing the row, with its response.
+    fn end(self, ui: &egui::Ui, resp: &egui::Response) {
+        if resp.clicked() || resp.secondary_clicked() {
+            ui.data_mut(|d| d.insert_temp(selection_id(), self.key));
+        }
+        if ui.data(|d| d.get_temp(selection_id())) != Some(self.key) {
+            return;
+        }
+        let rect = egui::Rect::from_x_y_ranges(ui.clip_rect().x_range(), resp.rect.y_range());
+        // See-through, so weak text (column types) stays readable on it.
+        let fill = ui.visuals().selection.bg_fill.gamma_multiply(0.5);
+        let mut bar = rect;
+        bar.set_width(3.0);
+        let accent = theme::accent(ui.visuals().dark_mode);
+        ui.painter().set(
+            self.background,
+            egui::Shape::Vec(vec![
+                egui::Shape::rect_filled(rect, 0.0, fill),
+                egui::Shape::rect_filled(bar, 0.0, accent),
+            ]),
+        );
+        ui.ctx()
+            .accesskit_node_builder(resp.id, |n| n.set_selected(true));
+    }
+}
+
+/// Draw a [`CollapsingHeader`] whose header is a selectable [`Row`].
+fn tree_header<R>(
+    ui: &mut egui::Ui,
+    header: CollapsingHeader,
+    body: impl FnOnce(&mut egui::Ui) -> R,
+) -> egui::CollapsingResponse<R> {
+    let background = ui.painter().add(egui::Shape::Noop);
+    let resp = header.show(ui, body);
+    let key = resp.header_response.id;
+    Row { key, background }.end(ui, &resp.header_response);
+    resp
+}
+
+/// Draw a selectable [`Row`] of plain labels.
+fn leaf_row(
+    ui: &mut egui::Ui,
+    salt: impl std::hash::Hash + std::fmt::Debug,
+    add: impl FnOnce(&mut egui::Ui),
+) -> egui::Response {
+    let row = Row::begin(ui, salt);
+    let rect = ui.horizontal(add).response.rect;
+    let resp = ui.interact(rect, row.key, egui::Sense::click());
+    row.end(ui, &resp);
+    resp
 }
 
 /// Lists longer than this draw only the rows on screen.
@@ -1612,10 +1708,12 @@ fn table_node(
         );
     }
     let plain = table.kind == TableKind::Table && !table.foreign;
-    let resp = CollapsingHeader::new(title)
-        .id_salt(("table", conn, schema, &table.name))
-        .open(open)
-        .show(ui, |ui| {
+    let resp = tree_header(
+        ui,
+        CollapsingHeader::new(title)
+            .id_salt(("table", conn, schema, &table.name))
+            .open(open),
+        |ui| {
             let (sc, name) = (schema.to_string(), table.name.clone());
             // Partitions are listed under their parent, not with the tables.
             let partitions: Vec<(usize, TableInfo)> = {
@@ -1635,9 +1733,11 @@ fn table_node(
                 }
             };
             if !partitions.is_empty() {
-                CollapsingHeader::new(format!("Partitions ({})", partitions.len()))
-                    .id_salt(("parts", conn, &sc, &name))
-                    .show(ui, |ui| {
+                tree_header(
+                    ui,
+                    CollapsingHeader::new(format!("Partitions ({})", partitions.len()))
+                        .id_salt(("parts", conn, &sc, &name)),
+                    |ui| {
                         for (index, p) in &partitions {
                             let child = Node {
                                 index: *index,
@@ -1645,7 +1745,8 @@ fn table_node(
                             };
                             table_node(ui, t, client, &child, p, None, actions);
                         }
-                    });
+                    },
+                );
             }
             match t.schema.get(
                 client,
@@ -1655,7 +1756,7 @@ fn table_node(
             ) {
                 Some(Load::Ready(SchemaData::Columns(cols))) => {
                     for col in cols {
-                        ui.horizontal(|ui| {
+                        leaf_row(ui, ("column", &col.name), |ui| {
                             ui.spacing_mut().item_spacing.x = 6.0;
                             ui.label(&col.name);
                             if col.primary_key {
@@ -1696,84 +1797,92 @@ fn table_node(
                     _ => Vec::new(),
                 };
             if !triggers.is_empty() {
-                CollapsingHeader::new(format!("Triggers ({})", triggers.len()))
-                    .id_salt(("triggers", conn, &sc, &name))
-                    .show(ui, |ui| {
+                tree_header(
+                    ui,
+                    CollapsingHeader::new(format!("Triggers ({})", triggers.len()))
+                        .id_salt(("triggers", conn, &sc, &name)),
+                    |ui| {
                         for o in &triggers {
                             object_row(ui, engine, &sc, o, "⚡", actions);
                         }
-                    });
+                    },
+                );
             }
             if plain {
-                CollapsingHeader::new("Indexes")
-                    .id_salt(("idx", conn, &sc, &name))
-                    .show(ui, |ui| {
-                        match t.schema.get(
-                            client,
-                            t.worker,
-                            conn,
-                            SchemaKey::Indexes(sc.clone(), name.clone()),
-                        ) {
-                            Some(Load::Ready(SchemaData::Indexes(ix))) => {
-                                if ix.is_empty() {
-                                    ui.label(RichText::new("none").weak());
-                                }
-                                for i in ix {
-                                    let kind = if i.primary {
-                                        "primary"
-                                    } else if i.unique {
-                                        "unique"
-                                    } else {
-                                        ""
-                                    };
+                tree_header(
+                    ui,
+                    CollapsingHeader::new("Indexes").id_salt(("idx", conn, &sc, &name)),
+                    |ui| match t.schema.get(
+                        client,
+                        t.worker,
+                        conn,
+                        SchemaKey::Indexes(sc.clone(), name.clone()),
+                    ) {
+                        Some(Load::Ready(SchemaData::Indexes(ix))) => {
+                            if ix.is_empty() {
+                                ui.label(RichText::new("none").weak());
+                            }
+                            for i in ix {
+                                let kind = if i.primary {
+                                    "primary"
+                                } else if i.unique {
+                                    "unique"
+                                } else {
+                                    ""
+                                };
+                                leaf_row(ui, ("index", &i.name), |ui| {
                                     ui.label(format!(
                                         "{} ({}) {kind}",
                                         i.name,
                                         i.columns.join(", ")
                                     ));
-                                }
-                            }
-                            Some(Load::Failed(e)) => {
-                                ui.colored_label(Color32::from_rgb(0xd6, 0x45, 0x45), e.clone());
-                            }
-                            _ => {
-                                ui.spinner();
+                                });
                             }
                         }
-                    });
-                CollapsingHeader::new("Foreign keys")
-                    .id_salt(("fk", conn, &sc, &name))
-                    .show(ui, |ui| {
-                        match t.schema.get(
-                            client,
-                            t.worker,
-                            conn,
-                            SchemaKey::ForeignKeys(sc.clone(), name.clone()),
-                        ) {
-                            Some(Load::Ready(SchemaData::ForeignKeys(fks))) => {
-                                if fks.is_empty() {
-                                    ui.label(RichText::new("none").weak());
-                                }
-                                for f in fks {
+                        Some(Load::Failed(e)) => {
+                            ui.colored_label(Color32::from_rgb(0xd6, 0x45, 0x45), e.clone());
+                        }
+                        _ => {
+                            ui.spinner();
+                        }
+                    },
+                );
+                tree_header(
+                    ui,
+                    CollapsingHeader::new("Foreign keys").id_salt(("fk", conn, &sc, &name)),
+                    |ui| match t.schema.get(
+                        client,
+                        t.worker,
+                        conn,
+                        SchemaKey::ForeignKeys(sc.clone(), name.clone()),
+                    ) {
+                        Some(Load::Ready(SchemaData::ForeignKeys(fks))) => {
+                            if fks.is_empty() {
+                                ui.label(RichText::new("none").weak());
+                            }
+                            for f in fks {
+                                leaf_row(ui, ("fk", &f.name, &f.columns), |ui| {
                                     ui.label(format!(
                                         "({}) → {} ({})",
                                         f.columns.join(", "),
                                         f.ref_table,
                                         f.ref_columns.join(", ")
-                                    ))
-                                    .on_hover_text(&f.name);
-                                }
-                            }
-                            Some(Load::Failed(e)) => {
-                                ui.colored_label(Color32::from_rgb(0xd6, 0x45, 0x45), e.clone());
-                            }
-                            _ => {
-                                ui.spinner();
+                                    ));
+                                })
+                                .on_hover_text(&f.name);
                             }
                         }
-                    });
+                        Some(Load::Failed(e)) => {
+                            ui.colored_label(Color32::from_rgb(0xd6, 0x45, 0x45), e.clone());
+                        }
+                        _ => {
+                            ui.spinner();
+                        }
+                    },
+                );
             }
-        });
+        },
+    );
     let name = table.name.clone();
     let kind = if table.kind == TableKind::Table {
         ObjectKind::Table

@@ -2302,7 +2302,13 @@ impl SqailApp {
             }
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.label(
+                    RichText::new(concat!("sqail ", env!("CARGO_PKG_VERSION")))
+                        .small()
+                        .weak(),
+                );
                 if let Some(tab) = self.tabs.get(self.active) {
+                    ui.separator();
                     let (line, col) = tab.line_col();
                     ui.label(
                         RichText::new(format!("Ln {line}, Col {col}"))

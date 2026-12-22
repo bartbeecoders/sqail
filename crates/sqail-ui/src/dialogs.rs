@@ -21,7 +21,9 @@ pub enum Dialog {
     AzureDiscover(Box<DiscoverForm>),
     Settings(Box<crate::settings_ui::SettingsPage>),
     ConfirmDelete(Uuid, String),
-    ConfirmClose(usize),
+    /// Closing the dirty tab with this id (ids, not indices: tabs before it
+    /// may close while the dialog is open).
+    ConfirmClose(u64),
     SaveSnippet {
         name: String,
         sql: String,
@@ -29,10 +31,13 @@ pub enum Dialog {
     Import(Box<ImportForm>),
     ApplyEdits(Box<ApplyEdits>),
     DropTable(Box<DropTable>),
-    /// Closing a tab (`Some(index)`) or quitting (`None`) with open transactions.
-    ConfirmCloseTransaction(Option<usize>),
-    /// Changing the connection of tab `index`, which has an open transaction.
-    ConfirmSwitchTransaction(usize, Option<Uuid>),
+    /// Closing a tab (`Some(tab id)`) or quitting (`None`) with open transactions.
+    ConfirmCloseTransaction(Option<u64>),
+    /// Changing the connection of the tab with this id, which has an open
+    /// transaction.
+    ConfirmSwitchTransaction(u64, Option<Uuid>),
+    /// History → Clear.
+    ConfirmClearHistory,
 }
 
 // ---------------------------------------------------------------- welcome --
@@ -236,7 +241,7 @@ impl MsAuthChoice {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum EngineChoice {
     Postgres,
     Mssql,
@@ -303,6 +308,13 @@ pub struct ConnForm {
     testing: bool,
     pub saving: bool,
     pub error: Option<String>,
+    /// Tells this form's background results (test, certificate file) from
+    /// those of a form that was closed meanwhile.
+    pub nonce: u64,
+    /// What the fields held when the form was first shown.
+    baseline: Option<String>,
+    /// Cancel or Esc on a changed form: asking whether to discard it.
+    confirm_discard: bool,
 }
 
 impl ConnForm {
@@ -346,7 +358,44 @@ impl ConnForm {
             testing: false,
             saving: false,
             error: None,
+            nonce: {
+                static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+                NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            },
+            baseline: None,
+            confirm_discard: false,
         }
+    }
+
+    /// Everything the user can type or pick, to see whether the form changed.
+    fn fields(&self) -> String {
+        format!(
+            "{:?}",
+            [
+                &self.name,
+                &format!("{:?}", self.engine),
+                &self.host,
+                &self.port,
+                &self.database,
+                &self.user,
+                &self.password,
+                &format!("{:?}", self.pg_ssl),
+                &self.pg_root_cert,
+                &self.pg_client_cert,
+                &self.pg_client_key,
+                &format!("{}", self.pg_key_cleared),
+                &format!("{:?}", self.ms_auth),
+                &self.ms_tenant,
+                &self.ms_client_id,
+                &self.ms_instance,
+                &format!("{:?} {}", self.ms_encrypt, self.ms_trust),
+                &self.sqlite_path,
+                &format!("{} {}", self.sqlite_create, self.read_only),
+                &format!("{:?}", self.color),
+                &self.environment,
+                &self.folder,
+            ]
+        )
     }
 
     pub fn edit(c: &Connection) -> Self {
@@ -785,7 +834,10 @@ fn connection_form(ctx: &egui::Context, app: &mut SqailApp) {
     let mut test = false;
     let mut want_dbs = false;
     let mut save = false;
+    let mut discard = false;
     let before = form.engine;
+    let fields = form.fields();
+    let changed = *form.baseline.get_or_insert_with(|| fields.clone()) != fields;
 
     let resp = Modal::new(Id::new("conn_form")).show(ctx, |ui| {
         ui.set_width(560.0);
@@ -1111,6 +1163,21 @@ fn connection_form(ctx: &egui::Context, app: &mut SqailApp) {
             ui.colored_label(Color32::from_rgb(0xd6, 0x45, 0x45), e);
         }
         ui.separator();
+        if form.confirm_discard {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Discard your changes to this connection?").strong());
+                if ui
+                    .button(RichText::new("Discard").color(Color32::from_rgb(0xd6, 0x45, 0x45)))
+                    .clicked()
+                {
+                    discard = true;
+                }
+                if ui.button("Keep editing").clicked() {
+                    form.confirm_discard = false;
+                }
+            });
+            ui.separator();
+        }
         ui.horizontal(|ui| {
             if ui
                 .add_enabled(!form.testing, egui::Button::new("Test"))
@@ -1137,9 +1204,17 @@ fn connection_form(ctx: &egui::Context, app: &mut SqailApp) {
             });
         });
     });
-    if resp.should_close() {
+    // Esc closes; a click beside the form does not (it would lose the input).
+    if resp.should_close() && !resp.backdrop_response.clicked() {
         close = true;
     }
+    if close && changed && !form.confirm_discard {
+        form.confirm_discard = true;
+        close = false;
+    } else if close && form.confirm_discard {
+        close = false; // already asking: Esc again doesn't discard
+    }
+    close |= discard;
     if form.engine != before {
         form.port = match form.engine {
             EngineChoice::Postgres => "5432".into(),
@@ -1185,9 +1260,13 @@ fn connection_form(ctx: &egui::Context, app: &mut SqailApp) {
                     (input.password.is_none() && form.has_password)
                         || (input.ssl_client_key.is_none() && form.has_ssl_client_key)
                 });
+                let form_id = form.nonce;
                 app.worker.run(async move {
                     let r = client.test_unsaved(&input, secret_from).await;
-                    Msg::ConnTested(r.map_err(|e| e.to_string()))
+                    Msg::ConnTested {
+                        form: form_id,
+                        result: r.map_err(|e| e.to_string()),
+                    }
                 });
             }
             Ok(input) => {
@@ -1213,6 +1292,7 @@ fn connection_form(ctx: &egui::Context, app: &mut SqailApp) {
     let Some(kind) = kind else {
         return;
     };
+    let form_id = form.nonce;
     app.worker.run(async move {
         let picked = rfd::AsyncFileDialog::new()
             .add_filter("PEM", &["pem", "crt", "cer", "key"])
@@ -1234,7 +1314,11 @@ fn connection_form(ctx: &egui::Context, app: &mut SqailApp) {
                 })
             }
         };
-        Msg::ConnCertPicked { kind, result }
+        Msg::ConnCertPicked {
+            form: form_id,
+            kind,
+            result,
+        }
     });
 }
 
@@ -1622,14 +1706,15 @@ fn confirm_delete(ctx: &egui::Context, app: &mut SqailApp) {
 }
 
 fn confirm_close(ctx: &egui::Context, app: &mut SqailApp) {
-    let Dialog::ConfirmClose(idx) = app.dialog else {
+    let Dialog::ConfirmClose(id) = app.dialog else {
         return;
     };
-    let title = app
-        .tabs
-        .get(idx)
-        .map(|t| t.title.clone())
-        .unwrap_or_default();
+    // The tab closed meanwhile (e.g. an earlier save-and-close finished).
+    let Some(idx) = app.tab_index(id) else {
+        app.dialog = Dialog::None;
+        return;
+    };
+    let title = app.tabs[idx].title.clone();
     let mut decision = None;
     let resp = Modal::new(Id::new("confirm_close")).show(ctx, |ui| {
         ui.heading("Unsaved changes");
@@ -1726,11 +1811,15 @@ pub struct ImportForm {
     table: String,
     path: std::path::PathBuf,
     preview: crate::transfer::CsvPreview,
+    /// The file can't be read with the chosen delimiter or encoding.
+    preview_error: Option<String>,
     has_header: bool,
     empty_is_null: bool,
     columns: Option<Result<Vec<sqail_client::proto::ColumnInfo>, String>>,
     mapping: Vec<Option<usize>>,
     pub busy: bool,
+    /// Set by Cancel: the running import stops and rolls back.
+    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
     pub progress: u64,
     pub result: Option<Result<u64, String>>,
 }
@@ -1751,11 +1840,13 @@ impl ImportForm {
             table,
             path,
             preview,
+            preview_error: None,
             has_header: true,
             empty_is_null: true,
             columns: None,
             mapping: Vec::new(),
             busy: false,
+            cancel: Default::default(),
             progress: 0,
             result: None,
         }
@@ -1784,17 +1875,47 @@ fn import(ctx: &egui::Context, app: &mut SqailApp) {
                 .monospace()
                 .weak(),
         );
-        ui.horizontal(|ui| {
-            reheader = ui
-                .checkbox(&mut form.has_header, "First row is a header")
-                .changed();
-            ui.checkbox(&mut form.empty_is_null, "Empty fields are NULL");
-            let d = match form.preview.delimiter {
-                b'\t' => "tab".to_string(),
-                b => (b as char).to_string(),
-            };
-            ui.label(RichText::new(format!("delimiter: {d}")).weak());
+        ui.add_enabled_ui(!form.busy, |ui| {
+            ui.horizontal(|ui| {
+                reheader |= ui
+                    .checkbox(&mut form.has_header, "First row is a header")
+                    .changed();
+                ui.checkbox(&mut form.empty_is_null, "Empty fields are NULL");
+            });
+            ui.horizontal(|ui| {
+                let label = ui.label("Delimiter");
+                egui::ComboBox::from_id_salt("import_delimiter")
+                    .selected_text(crate::transfer::delimiter_label(form.preview.delimiter))
+                    .show_ui(ui, |ui| {
+                        for d in crate::transfer::DELIMITERS {
+                            reheader |= ui
+                                .selectable_value(
+                                    &mut form.preview.delimiter,
+                                    d,
+                                    crate::transfer::delimiter_label(d),
+                                )
+                                .changed();
+                        }
+                    })
+                    .response
+                    .labelled_by(label.id);
+                let label = ui.label("Encoding");
+                egui::ComboBox::from_id_salt("import_encoding")
+                    .selected_text(form.preview.encoding.label())
+                    .show_ui(ui, |ui| {
+                        for e in crate::transfer::Encoding::ALL {
+                            reheader |= ui
+                                .selectable_value(&mut form.preview.encoding, e, e.label())
+                                .changed();
+                        }
+                    })
+                    .response
+                    .labelled_by(label.id);
+            });
         });
+        if let Some(e) = &form.preview_error {
+            ui.colored_label(Color32::from_rgb(0xd6, 0x45, 0x45), e);
+        }
         ui.separator();
         match &form.columns {
             None => {
@@ -1858,7 +1979,11 @@ fn import(ctx: &egui::Context, app: &mut SqailApp) {
         if form.busy {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label(format!("Imported {} rows…", form.progress));
+                if form.cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                    ui.label("Cancelling, rolling back…");
+                } else {
+                    ui.label(format!("Imported {} rows…", form.progress));
+                }
             });
         }
         match &form.result {
@@ -1878,6 +2003,7 @@ fn import(ctx: &egui::Context, app: &mut SqailApp) {
         }
         ui.horizontal(|ui| {
             let ready = !form.busy
+                && form.preview_error.is_none()
                 && form.result.as_ref().is_none_or(|r| r.is_err())
                 && matches!(form.columns, Some(Ok(_)))
                 && form.mapping.iter().any(Option::is_some);
@@ -1887,10 +2013,17 @@ fn import(ctx: &egui::Context, app: &mut SqailApp) {
             {
                 start = true;
             }
-            if ui
-                .add_enabled(!form.busy, egui::Button::new("Close"))
-                .clicked()
-            {
+            if form.busy {
+                let cancelling = form.cancel.load(std::sync::atomic::Ordering::Relaxed);
+                if ui
+                    .add_enabled(!cancelling, egui::Button::new("Cancel"))
+                    .on_hover_text("Stop the import; nothing is imported")
+                    .clicked()
+                {
+                    form.cancel
+                        .store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+            } else if ui.button("Close").clicked() {
                 close = true;
             }
         });
@@ -1898,10 +2031,22 @@ fn import(ctx: &egui::Context, app: &mut SqailApp) {
     if resp.should_close() && !form.busy {
         close = true;
     }
-    if reheader && let Ok(p) = crate::transfer::preview_csv(&form.path, form.has_header) {
-        form.preview = p;
-        if let Some(Ok(cols)) = &form.columns {
-            form.mapping = crate::transfer::auto_map(&form.preview.headers, cols);
+    if reheader {
+        let (delimiter, encoding) = (form.preview.delimiter, form.preview.encoding);
+        match crate::transfer::preview_csv(
+            &form.path,
+            form.has_header,
+            Some(delimiter),
+            Some(encoding),
+        ) {
+            Ok(p) => {
+                form.preview = p;
+                form.preview_error = None;
+                if let Some(Ok(cols)) = &form.columns {
+                    form.mapping = crate::transfer::auto_map(&form.preview.headers, cols);
+                }
+            }
+            Err(e) => form.preview_error = Some(format!("{e:#}")),
         }
     }
     if start
@@ -1919,11 +2064,14 @@ fn import(ctx: &egui::Context, app: &mut SqailApp) {
             mapping: form.mapping.clone(),
             has_header: form.has_header,
             delimiter: form.preview.delimiter,
+            encoding: form.preview.encoding,
             empty_is_null: form.empty_is_null,
         };
         let path = form.path.clone();
+        form.cancel = Default::default();
+        let cancel = form.cancel.clone();
         app.worker.spawn(move |sink| async move {
-            let res = crate::transfer::import_csv(&client, &path, &spec, |n| {
+            let res = crate::transfer::import_csv(&client, &path, &spec, &cancel, |n| {
                 sink.send(Msg::ImportProgress(n))
             })
             .await;
@@ -2145,9 +2293,20 @@ fn drop_table(ctx: &egui::Context, app: &mut SqailApp) {
 fn confirm_close_transaction(
     ctx: &egui::Context,
     app: &mut SqailApp,
-    target: Option<usize>,
+    target: Option<u64>,
     switch_to: Option<Option<Uuid>>,
 ) {
+    // Look the tab up by id; if it closed meanwhile there is nothing to ask.
+    let target = match target {
+        Some(id) => match app.tab_index(id) {
+            Some(i) => Some(i),
+            None => {
+                app.dialog = Dialog::None;
+                return;
+            }
+        },
+        None => None,
+    };
     let mut decision = None;
     let resp = Modal::new(Id::new("confirm_close_tx")).show(ctx, |ui| {
         ui.set_width(440.0);
@@ -2229,6 +2388,41 @@ pub fn show(ctx: &egui::Context, app: &mut SqailApp) {
         Dialog::ConfirmSwitchTransaction(idx, conn) => {
             confirm_close_transaction(ctx, app, Some(idx), Some(conn))
         }
+        Dialog::ConfirmClearHistory => confirm_clear_history(ctx, app),
+    }
+}
+
+fn confirm_clear_history(ctx: &egui::Context, app: &mut SqailApp) {
+    let mut decision = None;
+    let n = app.history.entries.len();
+    let resp = Modal::new(Id::new("confirm_clear_history")).show(ctx, |ui| {
+        ui.set_width(380.0);
+        ui.heading("Clear the query history");
+        ui.label(format!(
+            "Delete all {n} queries from the history? This can't be undone."
+        ));
+        ui.horizontal(|ui| {
+            if ui
+                .button(RichText::new("Clear history").color(Color32::from_rgb(0xd6, 0x45, 0x45)))
+                .clicked()
+            {
+                decision = Some(true);
+            }
+            if ui.button("Cancel").clicked() {
+                decision = Some(false);
+            }
+        });
+    });
+    if resp.should_close() {
+        decision = Some(false);
+    }
+    match decision {
+        Some(true) => {
+            app.history.clear();
+            app.dialog = Dialog::None;
+        }
+        Some(false) => app.dialog = Dialog::None,
+        None => {}
     }
 }
 

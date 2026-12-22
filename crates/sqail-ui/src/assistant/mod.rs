@@ -120,11 +120,14 @@ impl Assistant {
         self.running.is_some()
     }
 
-    /// Forget the conversation (and its CLI session folder).
+    /// Forget the conversation (and its CLI session folder, removed in the
+    /// background: it can be large, and the UI must not wait for the disk).
     pub fn new_chat(&mut self) {
         self.stop();
         if let Some(c) = self.conversation.take() {
-            let _ = std::fs::remove_dir_all(&c.workdir);
+            std::thread::spawn(move || {
+                let _ = std::fs::remove_dir_all(&c.workdir);
+            });
         }
         self.entries.clear();
     }
@@ -206,6 +209,10 @@ impl Assistant {
                     self.entries.push(Entry::Note(format!("${cost:.4}")));
                 }
             }
+            Update::Event(Event::Error(e)) => self.entries.push(Entry::Error(e)),
+            Update::Event(Event::McpFailed { server, status }) => self.entries.push(Entry::Error(
+                format!("The MCP server `{server}` did not start (status: {status})."),
+            )),
             Update::Finished(result) => {
                 self.running = None;
                 if let Err(e) = result {
@@ -266,8 +273,13 @@ pub fn editor_context(tab: &Tab, engine: Option<Engine>) -> Option<String> {
         s => ("The statement at my cursor in the editor", s),
     };
     if !sql.is_empty() {
-        let sql = cut(sql, EDITOR_CONTEXT_CHARS);
-        out.push_str(&format!("\n\n{label}:\n```sql\n{sql}\n```"));
+        let shown = cut(sql, EDITOR_CONTEXT_CHARS);
+        out.push_str(&format!("\n\n{label}:\n```sql\n{shown}\n```"));
+        if shown != sql {
+            out.push_str(&format!(
+                "\n(Truncated: these are only the first {EDITOR_CONTEXT_CHARS} characters.)"
+            ));
+        }
     }
     if let Some((ran, error)) = last_error(tab) {
         if ran != sql {
@@ -282,9 +294,49 @@ pub fn editor_context(tab: &Tab, engine: Option<Engine>) -> Option<String> {
     (!out.is_empty()).then_some(out)
 }
 
+/// Whether `tab` is on the chat's connection: only then does its SQL go
+/// with a question, and does Insert put an answer into it.
+pub fn same_connection(tab: Option<&Tab>, conversation: &Conversation) -> bool {
+    tab.and_then(|t| t.connection) == Some(conversation.connection)
+}
+
+/// What goes with the question besides itself (appended to the prompt),
+/// and a note for the conversation about what was left out.
+fn tab_context(
+    tab: Option<&Tab>,
+    conversation: &Conversation,
+    include_editor: bool,
+) -> (String, Option<String>) {
+    let Some(context) = tab
+        .filter(|_| include_editor)
+        .and_then(|t| editor_context(t, Some(conversation.engine)))
+    else {
+        return (String::new(), None);
+    };
+    if !same_connection(tab, conversation) {
+        return (
+            String::new(),
+            Some(format!(
+                "The active tab is not on this chat's connection “{}”, so its SQL was not sent.",
+                conversation.connection_name
+            )),
+        );
+    }
+    (context, None)
+}
+
 impl SqailApp {
     pub fn assistant_update(&mut self, run: u64, update: Update) {
         self.assistant.apply(run, update);
+    }
+
+    /// Whether the active tab is on the chat's connection (true before a
+    /// chat has started: it will be).
+    pub fn assistant_tab_matches(&self) -> bool {
+        self.assistant
+            .conversation
+            .as_ref()
+            .is_none_or(|c| same_connection(self.tabs.get(self.active), c))
     }
 
     /// "Ask assistant" on a failed run: open the panel and ask why the
@@ -332,15 +384,25 @@ impl SqailApp {
         }
         let tab = self.tabs.get(self.active);
         // A chat stays on the connection it started with.
-        let conn_id = match &self.assistant.conversation {
-            Some(c) => Some(c.connection),
-            None => tab.and_then(|t| t.connection),
+        let conn = match &self.assistant.conversation {
+            Some(c) => self.service.connection(c.connection).ok_or_else(|| {
+                format!(
+                    "This chat's connection “{}” is no longer available (deleted, or another \
+                     service is connected). Start a new chat.",
+                    c.connection_name
+                )
+            }),
+            None => tab
+                .and_then(|t| t.connection)
+                .and_then(|id| self.service.connection(id))
+                .ok_or_else(|| "Choose a connection for the editor tab first.".to_string()),
         };
-        let Some(conn) = conn_id.and_then(|id| self.service.connection(id)).cloned() else {
-            self.assistant.entries.push(Entry::Error(
-                "Choose a connection for the editor tab first.".into(),
-            ));
-            return;
+        let conn = match conn {
+            Ok(c) => c.clone(),
+            Err(e) => {
+                self.assistant.entries.push(Entry::Error(e));
+                return;
+            }
         };
         let (Some(profile), true) = (self.service.profile.clone(), self.service.client.is_some())
         else {
@@ -349,7 +411,8 @@ impl SqailApp {
                 .push(Entry::Error("Connect to a service first.".into()));
             return;
         };
-        let Some((token, _)) = crate::secrets::load_token(&profile.url) else {
+        // Loaded on connect, off the UI thread (the credential store may block).
+        let Some(token) = self.service.token.clone() else {
             self.assistant.entries.push(Entry::Error(
                 "No token for this service; reconnect to it.".into(),
             ));
@@ -369,13 +432,11 @@ impl SqailApp {
                     .join(Uuid::new_v4().to_string()),
                 session: None,
             });
-        let mut prompt = question.clone();
-        if settings.include_editor
-            && !std::mem::take(&mut self.assistant.no_editor_once)
-            && let Some(context) = tab.and_then(|t| editor_context(t, Some(conn.engine)))
-        {
-            prompt.push_str(&context);
-        }
+        // "Ask assistant" already put the SQL and error in the question.
+        let include_editor =
+            !std::mem::take(&mut self.assistant.no_editor_once) && settings.include_editor;
+        let (context, note) = tab_context(tab, conversation, include_editor);
+        let prompt = format!("{question}{context}");
         let mut env = vec![
             (mcp::Env::URL.to_string(), profile.url.clone()),
             (mcp::Env::TOKEN.to_string(), token),
@@ -415,8 +476,10 @@ impl SqailApp {
             workdir: conversation.workdir.clone(),
             mcp_command: vec![exe, "mcp".into()],
             env,
+            limits: cli::Limits::default(),
         };
         self.assistant.entries.push(Entry::User(question));
+        self.assistant.entries.extend(note.map(Entry::Note));
         self.assistant.input.clear();
         let run = self.assistant.next_run;
         self.assistant.next_run += 1;
@@ -520,6 +583,56 @@ mod tests {
             }),
         );
         assert_eq!(a.entries.last(), Some(&Entry::Answer("Answer".into())));
+    }
+
+    #[test]
+    fn editor_sql_goes_only_from_a_tab_on_the_chats_connection() {
+        let chat = Uuid::new_v4();
+        let conversation = Conversation {
+            provider: Provider::ClaudeCode,
+            connection: chat,
+            connection_name: "pg".into(),
+            engine: Engine::Postgres,
+            workdir: PathBuf::new(),
+            session: None,
+        };
+        let mut tab = crate::editor::Tab::new(1, "t".into(), Some(chat));
+        tab.text = "SELECT 1".into();
+        assert_eq!(
+            tab_context(Some(&tab), &conversation, true),
+            (
+                "\n\nThe statement at my cursor in the editor:\n```sql\nSELECT 1\n```".into(),
+                None
+            )
+        );
+        assert_eq!(
+            tab_context(Some(&tab), &conversation, false),
+            (String::new(), None)
+        );
+
+        for other in [Some(Uuid::new_v4()), None] {
+            tab.connection = other;
+            let (context, note) = tab_context(Some(&tab), &conversation, true);
+            assert_eq!(context, "");
+            assert!(note.unwrap().contains("not on this chat's connection “pg”"));
+        }
+
+        tab.connection = Some(chat);
+        tab.text = "x".repeat(EDITOR_CONTEXT_CHARS + 10);
+        let (context, _) = tab_context(Some(&tab), &conversation, true);
+        assert!(context.contains("x…\n```"), "{context}");
+        assert!(
+            context.ends_with("(Truncated: these are only the first 8000 characters.)"),
+            "{context}"
+        );
+        assert_eq!(context.matches('x').count(), EDITOR_CONTEXT_CHARS);
+    }
+
+    #[test]
+    fn error_events_become_error_entries() {
+        let mut a = running();
+        a.apply(1, Update::Event(Event::Error("tools failed".into())));
+        assert_eq!(a.entries, [Entry::Error("tools failed".into())]);
     }
 
     #[test]

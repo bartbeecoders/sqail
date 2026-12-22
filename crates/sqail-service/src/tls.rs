@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
 use rustls::ServerConfig;
+use rustls::crypto::CryptoProvider;
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use sha2::{Digest, Sha256};
@@ -24,8 +25,16 @@ pub fn install_crypto_provider() {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 }
 
-pub fn load(cfg: &Config) -> Result<ServerTls> {
+/// The process-wide provider, installed first if nobody did yet.
+pub(crate) fn crypto_provider() -> Arc<CryptoProvider> {
     install_crypto_provider();
+    CryptoProvider::get_default()
+        .cloned()
+        .expect("crypto provider installed")
+}
+
+pub fn load(cfg: &Config) -> Result<ServerTls> {
+    let provider = crypto_provider();
     let (cert_path, key_path, self_signed) = match (&cfg.tls.cert, &cfg.tls.key) {
         (Some(c), Some(k)) => (c.clone(), k.clone(), false),
         (None, None) => {
@@ -55,7 +64,9 @@ pub fn load(cfg: &Config) -> Result<ServerTls> {
     } else {
         &[&rustls::version::TLS13]
     };
-    let builder = ServerConfig::builder_with_protocol_versions(versions);
+    let builder = ServerConfig::builder_with_provider(provider.clone())
+        .with_protocol_versions(versions)
+        .context("choosing TLS versions")?;
     let builder = match &cfg.tls.client_ca {
         None => builder.with_no_client_auth(),
         Some(ca_path) => {
@@ -67,9 +78,12 @@ pub fn load(cfg: &Config) -> Result<ServerTls> {
                     .add(ca.with_context(|| format!("parsing {}", ca_path.display()))?)
                     .context("adding client CA")?;
             }
-            let verifier = rustls::server::WebPkiClientVerifier::builder(Arc::new(roots))
-                .build()
-                .context("building client certificate verifier")?;
+            let verifier = rustls::server::WebPkiClientVerifier::builder_with_provider(
+                Arc::new(roots),
+                provider,
+            )
+            .build()
+            .context("building client certificate verifier")?;
             tracing::info!(ca = %ca_path.display(), "mutual TLS: client certificates required");
             builder.with_client_cert_verifier(verifier)
         }
@@ -89,14 +103,16 @@ pub fn load(cfg: &Config) -> Result<ServerTls> {
 /// Check that a PEM certificate chain and private key belong together and
 /// can serve TLS. Returns the leaf certificate's fingerprint.
 pub fn check_pair(cert_pem: &[u8], key_pem: &[u8]) -> Result<String> {
-    install_crypto_provider();
+    let provider = crypto_provider();
     let certs: Vec<CertificateDer<'static>> = CertificateDer::pem_slice_iter(cert_pem)
         .collect::<Result<_, _>>()
         .context("the certificate is not valid PEM")?;
     let leaf = certs.first().context("no certificate found in the PEM")?;
     let fingerprint = fingerprint(leaf);
     let key = PrivateKeyDer::from_pem_slice(key_pem).context("the private key is not valid PEM")?;
-    ServerConfig::builder()
+    ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .context("choosing TLS versions")?
         .with_no_client_auth()
         .with_single_cert(certs, key)
         .context("the certificate and key do not match")?;

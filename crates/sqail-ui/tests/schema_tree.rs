@@ -245,6 +245,7 @@ fn large_catalog_frame_time() {
     h.run_steps(2);
     for _ in 0..40 {
         h.event(egui::Event::MouseWheel {
+            source: egui::MouseWheelSource::Unknown,
             unit: egui::MouseWheelUnit::Page,
             delta: egui::vec2(0.0, -100.0),
             modifiers: egui::Modifiers::NONE,

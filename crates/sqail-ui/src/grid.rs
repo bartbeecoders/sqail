@@ -206,7 +206,7 @@ fn edit_toolbar(
     ui.horizontal_wrapped(|ui| {
         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
         if !editing {
-            let resp = ui.add_enabled(editable.is_ok(), egui::Button::new("✎ Edit data"));
+            let resp = ui.add_enabled(editable.is_ok(), egui::Button::new("✏ Edit data"));
             let resp = match &editable {
                 Ok(()) => resp.on_hover_text("Edit, add and delete rows of this table"),
                 Err(why) => resp.on_disabled_hover_text(why.as_str()),
@@ -285,7 +285,7 @@ fn fmt_count(n: usize) -> String {
 }
 
 fn plan_ui(ui: &mut egui::Ui, plan: &sqail_client::proto::Plan) {
-    let raw_id = ui.id().with("plan_raw");
+    let raw_id = ui.scope_id().with("plan_raw");
     let mut raw = ui
         .ctx()
         .data(|d| d.get_temp::<bool>(raw_id).unwrap_or(false));
@@ -395,7 +395,7 @@ fn plan_node(
     };
     if n.children.is_empty() {
         let r = ui
-            .indent(egui::Id::new(("plan", path.clone())), |ui| line(ui))
+            .indent(egui::Id::unique(("plan", path.clone())), |ui| line(ui))
             .inner;
         if !hover.is_empty() {
             r.on_hover_text(&hover);
@@ -750,12 +750,12 @@ fn grid_ui(
     // Keyboard copy when the grid has focus (not while typing in a cell).
     // Clicking a cell, row, column or the corner requests this focus, so
     // Ctrl+C is not taken by the SQL editor.
-    let grid_focus = ui.id().with(("grid-focus", salt));
+    let grid_focus = ui.scope_id().with(("grid-focus", salt));
     // A real widget, so egui keeps the focus (it drops an id no widget
     // registered) and AccessKit has a node for it. It ignores clicks and
     // sits behind the cells, which are added afterwards.
     ui.interact(ui.max_rect(), grid_focus, Sense::focusable_noninteractive())
-        .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, "Result grid"));
+        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, "Result grid"));
     let grid_active = ui.memory(|m| m.has_focus(grid_focus));
     let typing = edit.as_ref().is_some_and(|e| e.editing.is_some());
     if grid_active && !typing {
@@ -875,7 +875,7 @@ fn grid_ui(
             // when the table has an id salt, and measures the clipped (cut)
             // text; so look up the border ourselves (same id as egui_extras
             // gives it) and measure the values.
-            let state_id = ui.id().with(egui::IdSalt::new(salt));
+            let state_id = ui.scope_id().with(egui::IdSalt::new(salt));
             for c in 0..rs.columns.len() {
                 let border = state_id.with("resize_column").with(c + 1);
                 if ui
@@ -1079,6 +1079,7 @@ fn grid_ui(
                                     let Some((_, _, buf)) = e.editing.as_mut() else { return };
                                     // Tab stays in the editor: it commits and moves on.
                                     let r = ui.add(egui::TextEdit::singleline(buf).font(mono.clone()).desired_width(f32::INFINITY).lock_focus(true));
+                                    crate::theme::name_widget(&r, "Cell value");
                                     e.edit_dirty |= r.changed();
                                     if focus {
                                         r.request_focus();
@@ -1668,6 +1669,7 @@ mod tests {
         });
         let h = egui_kittest::Harness::new_ui_state(
             |ui, run: &mut Run| {
+                install_fonts(ui);
                 results_ui(ui, run, Err("test".into()), false);
             },
             run,
@@ -1752,12 +1754,22 @@ mod tests {
         assert_eq!(rs.widths.chars, [1]);
     }
 
+    /// The app's fonts (they have the grid's icons), once per context.
+    fn install_fonts(ui: &egui::Ui) {
+        let done = egui::Id::unique("test-fonts");
+        if !ui.data(|d| d.get_temp(done).unwrap_or(false)) {
+            ui.data_mut(|d| d.insert_temp(done, true));
+            crate::theme::install(ui.ctx());
+        }
+    }
+
     fn harness(run: Run, step_dt: f32) -> egui_kittest::Harness<'static, Run> {
         egui_kittest::Harness::builder()
             .with_size([900.0, 500.0])
             .with_step_dt(step_dt)
             .build_ui_state(
                 |ui, run: &mut Run| {
+                    install_fonts(ui);
                     ui.style_mut().interaction.tooltip_delay = 0.0;
                     results_ui(ui, run, Err("test".into()), false);
                 },
@@ -1835,6 +1847,7 @@ mod tests {
             .with_size([900.0, 500.0])
             .build_ui_state(
                 |ui, s: &mut S| {
+                    install_fonts(ui);
                     let out = results_ui(ui, &mut s.run, Err("test".into()), s.multiline);
                     if out.toggle_multiline {
                         s.multiline = !s.multiline;
@@ -1968,6 +1981,7 @@ mod tests {
             .with_size([900.0, 500.0])
             .build_ui_state(
                 |ui, run: &mut Run| {
+                    install_fonts(ui);
                     results_ui(ui, run, Err("test".into()), false);
                 },
                 run,

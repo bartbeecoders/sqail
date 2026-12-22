@@ -106,7 +106,7 @@ pub fn show(ctx: &egui::Context, app: &mut SqailApp) {
     let mut close = esc;
 
     let resp =
-        Modal::new(Id::new("palette")).show(ctx, |ui| {
+        Modal::new(Id::unique("palette")).show(ctx, |ui| {
             ui.set_width(560.0);
             let hint = if quick {
                 "Open table or snippet…"

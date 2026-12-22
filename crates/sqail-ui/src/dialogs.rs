@@ -80,7 +80,7 @@ fn welcome(ctx: &egui::Context, app: &mut SqailApp) {
     let has_service = app.service.client.is_some();
     let local_available = local_service::find_binary().is_some();
 
-    let resp = Modal::new(Id::new("welcome")).show(ctx, |ui| {
+    let resp = Modal::new(Id::unique("welcome")).show(ctx, |ui| {
         ui.set_width(520.0);
         ui.heading("Connect sqail to a sqail-service");
         ui.label(
@@ -839,7 +839,7 @@ fn connection_form(ctx: &egui::Context, app: &mut SqailApp) {
     let fields = form.fields();
     let changed = *form.baseline.get_or_insert_with(|| fields.clone()) != fields;
 
-    let resp = Modal::new(Id::new("conn_form")).show(ctx, |ui| {
+    let resp = Modal::new(Id::unique("conn_form")).show(ctx, |ui| {
         ui.set_width(560.0);
         ui.heading(if form.editing.is_some() {
             "Edit connection"
@@ -1458,7 +1458,7 @@ fn azure_discover(ctx: &egui::Context, app: &mut SqailApp) {
     };
     let mut close = false;
     let mut add = false;
-    let resp = Modal::new(Id::new("azure_discover")).show(ctx, |ui| {
+    let resp = Modal::new(Id::unique("azure_discover")).show(ctx, |ui| {
         ui.set_width(760.0);
         ui.heading("Discover Azure databases");
         ui.label(
@@ -1665,7 +1665,7 @@ fn confirm_delete(ctx: &egui::Context, app: &mut SqailApp) {
     };
     let (id, name) = (*id, name.clone());
     let mut decision = None;
-    let resp = Modal::new(Id::new("confirm_delete")).show(ctx, |ui| {
+    let resp = Modal::new(Id::unique("confirm_delete")).show(ctx, |ui| {
         ui.heading("Delete connection?");
         ui.label(format!(
             "“{name}” will be removed from the service for everyone using it."
@@ -1716,7 +1716,7 @@ fn confirm_close(ctx: &egui::Context, app: &mut SqailApp) {
     };
     let title = app.tabs[idx].title.clone();
     let mut decision = None;
-    let resp = Modal::new(Id::new("confirm_close")).show(ctx, |ui| {
+    let resp = Modal::new(Id::unique("confirm_close")).show(ctx, |ui| {
         ui.heading("Unsaved changes");
         ui.label(format!("“{title}” has unsaved changes."));
         ui.horizontal(|ui| {
@@ -1753,7 +1753,7 @@ fn save_snippet(ctx: &egui::Context, app: &mut SqailApp) {
         return;
     };
     let mut decision = None;
-    let resp = Modal::new(Id::new("save_snippet")).show(ctx, |ui| {
+    let resp = Modal::new(Id::unique("save_snippet")).show(ctx, |ui| {
         ui.set_width(460.0);
         ui.heading("Save snippet");
         let l = ui.label("Snippet name");
@@ -1867,7 +1867,7 @@ fn import(ctx: &egui::Context, app: &mut SqailApp) {
     let mut close = false;
     let mut start = false;
     let mut reheader = false;
-    let resp = Modal::new(Id::new("import")).show(ctx, |ui| {
+    let resp = Modal::new(Id::unique("import")).show(ctx, |ui| {
         ui.set_width(640.0);
         ui.heading(format!("Import CSV into {}.{}", form.schema, form.table));
         ui.label(
@@ -2103,7 +2103,7 @@ fn apply_edits(ctx: &egui::Context, app: &mut SqailApp) {
     };
     let mut apply = false;
     let mut close = false;
-    let resp = Modal::new(Id::new("apply_edits")).show(ctx, |ui| {
+    let resp = Modal::new(Id::unique("apply_edits")).show(ctx, |ui| {
         ui.set_width(700.0);
         ui.heading(format!("Apply {} change(s)", d.statements.len()));
         ui.label(
@@ -2297,7 +2297,7 @@ fn drop_table(ctx: &egui::Context, app: &mut SqailApp) {
     };
     let mut run = false;
     let mut close = false;
-    let resp = Modal::new(Id::new("drop_table")).show(ctx, |ui| {
+    let resp = Modal::new(Id::unique("drop_table")).show(ctx, |ui| {
         ui.set_width(480.0);
         ui.heading(format!("Drop {} {}?", d.kind.noun(), d.table));
         if d.kind == DropKind::Table {
@@ -2391,7 +2391,7 @@ fn confirm_close_transaction(
         None => None,
     };
     let mut decision = None;
-    let resp = Modal::new(Id::new("confirm_close_tx")).show(ctx, |ui| {
+    let resp = Modal::new(Id::unique("confirm_close_tx")).show(ctx, |ui| {
         ui.set_width(440.0);
         ui.heading("Uncommitted transaction");
         let what = match target {
@@ -2478,7 +2478,7 @@ pub fn show(ctx: &egui::Context, app: &mut SqailApp) {
 fn confirm_clear_history(ctx: &egui::Context, app: &mut SqailApp) {
     let mut decision = None;
     let n = app.history.entries.len();
-    let resp = Modal::new(Id::new("confirm_clear_history")).show(ctx, |ui| {
+    let resp = Modal::new(Id::unique("confirm_clear_history")).show(ctx, |ui| {
         ui.set_width(380.0);
         ui.heading("Clear the query history");
         ui.label(format!(

@@ -317,7 +317,7 @@ impl Tab {
     }
 
     pub fn editor_id(&self) -> Id {
-        Id::new(("sql_editor", self.id))
+        Id::unique(("sql_editor", self.id))
     }
 
     /// The selection as a byte range (start, end); empty at the cursor.
@@ -713,7 +713,7 @@ pub fn wheel_zoom(ui: &mut egui::Ui) -> f32 {
     if !ui.rect_contains_pointer(ui.max_rect()) {
         return 0.0;
     }
-    let id = ui.id().with("wheel_zoom");
+    let id = ui.scope_id().with("wheel_zoom");
     let middle = ui.input(|i| i.pointer.middle_down());
     let mut acc = ui.data(|d| d.get_temp::<f32>(id).unwrap_or(0.0));
     ui.input(|i| {
@@ -880,6 +880,7 @@ pub fn editor_ui(ui: &mut egui::Ui, tab: &mut Tab, env: &EditorEnv<'_>) {
                 .min_size(min_size)
                 .layouter(&mut layouter)
                 .show(ui);
+            crate::theme::name_widget(&output.response.response, "SQL editor");
 
             let before = tab.cursor;
             if let Some(range) = output.cursor_range {
@@ -1123,7 +1124,7 @@ fn completion_popup(ui: &mut egui::Ui, tab: &mut Tab, font_size: f32) {
         return;
     };
     let mut clicked = None;
-    egui::Area::new(Id::new(("completion", tab.id)))
+    egui::Area::new(Id::unique(("completion", tab.id)))
         .order(egui::Order::Foreground)
         .fixed_pos(pos + egui::vec2(0.0, 2.0))
         .show(ui.ctx(), |ui| {
@@ -1295,7 +1296,7 @@ fn find_bar(ui: &mut egui::Ui, tab: &mut Tab) {
 
 /// The find bar's search field.
 pub fn find_field_id(tab: u64) -> Id {
-    Id::new(("find_field", tab))
+    Id::unique(("find_field", tab))
 }
 
 #[cfg(test)]

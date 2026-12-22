@@ -44,6 +44,14 @@ pub fn parse_hex(hex: &str) -> Option<Color32> {
     Some(Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8))
 }
 
+/// Give an input a name for screen readers (and tests) where no visible
+/// label or hint does.
+pub fn name_widget(response: &egui::Response, name: &str) {
+    response
+        .ctx
+        .accesskit_node_builder(response.id, |node| node.set_label(name));
+}
+
 pub fn install(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
     fonts.font_data.insert(
@@ -556,7 +564,7 @@ pub fn syntax(dark: bool) -> SyntaxColors {
 }
 
 /// Every icon glyph the UI uses; a test checks the bundled fonts have them.
-pub const ICONS: &str = "⊞👁ƒ⚙⟳▶■●×…▲▼⚑";
+pub const ICONS: &str = "⊞👁ƒ⚙⟳▶■●×…▲▼⚑✏";
 
 #[cfg(test)]
 mod tests {

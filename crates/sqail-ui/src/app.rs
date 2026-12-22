@@ -2043,7 +2043,7 @@ impl SqailApp {
     fn rail(&mut self, ui: &mut egui::Ui, cmd: Command, arrow: &str, name: &str) {
         let rect = ui.max_rect();
         let whole = ui
-            .interact(rect, ui.id().with("rail"), egui::Sense::click())
+            .interact(rect, ui.scope_id().with("rail"), egui::Sense::click())
             .on_hover_cursor(egui::CursorIcon::PointingHand)
             .on_hover_text(format!(
                 "Expand the {name} ({})",
@@ -2508,7 +2508,7 @@ impl SqailApp {
                 .and_then(|c| connections.iter().find(|x| x.id == c));
             let label = current.map_or("Choose connection…".to_string(), |c| c.name.clone());
             let before = tab.connection;
-            egui::ComboBox::from_id_salt(("conn_pick", tab.id))
+            let picker = egui::ComboBox::from_id_salt(("conn_pick", tab.id))
                 .selected_text(label)
                 .width(220.0)
                 .show_ui(ui, |ui| {
@@ -2529,6 +2529,7 @@ impl SqailApp {
                         });
                     }
                 });
+            theme::name_widget(&picker.response, "Connection");
             if tab.connection != before {
                 switch = Some(tab.connection);
                 tab.connection = before; // set_connection decides
@@ -2599,7 +2600,7 @@ impl SqailApp {
         let editable = self.editability(idx);
         let multiline = self.settings.multiline_rows;
         if has_run {
-            egui::Panel::bottom(egui::Id::new(("results", self.tabs[idx].id)))
+            egui::Panel::bottom(egui::Id::unique(("results", self.tabs[idx].id)))
                 .resizable(true)
                 .default_size(ui.available_height() * 0.45)
                 .size_range(80.0..=ui.available_height() - 80.0)

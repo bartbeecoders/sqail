@@ -829,7 +829,7 @@ fn folder_node(
 
 /// The in-place rename field. Enter or clicking elsewhere saves; Esc cancels.
 fn rename_field(ui: &mut egui::Ui, r: &mut Rename, actions: &mut Vec<Action>) {
-    let id = egui::Id::new("tree_rename");
+    let id = egui::Id::unique("tree_rename");
     let mut out = egui::TextEdit::singleline(&mut r.text)
         .id(id)
         .desired_width(f32::INFINITY)
@@ -1108,7 +1108,7 @@ fn connection_node(
     if drag.dragged()
         && let Some(pos) = ui.ctx().pointer_latest_pos()
     {
-        egui::Area::new(egui::Id::new("conn_drag_label"))
+        egui::Area::new(egui::Id::unique("conn_drag_label"))
             .order(egui::Order::Tooltip)
             .interactable(false)
             .fixed_pos(pos + egui::vec2(14.0, 10.0))
@@ -1519,7 +1519,7 @@ fn header_id(ui: &egui::Ui, salt: impl std::hash::Hash + std::fmt::Debug) -> egu
 
 /// Where the tree keeps its selected row.
 fn selection_id() -> egui::Id {
-    egui::Id::new("schema_tree_selected")
+    egui::Id::unique("schema_tree_selected")
 }
 
 /// A tree row that can be selected: a click (either button) selects it, and
@@ -1597,7 +1597,7 @@ const LAZY_ROWS_FROM: usize = 200;
 
 /// Where the tree's visible rect is kept for [`lazy_rows`].
 fn viewport_id() -> egui::Id {
-    egui::Id::new("schema_tree_viewport")
+    egui::Id::unique("schema_tree_viewport")
 }
 
 /// Draw `count` rows of a tree list, skipping the ones outside the visible
@@ -2018,7 +2018,7 @@ fn drag_source(
     if drag.dragged()
         && let Some(pos) = ui.ctx().pointer_latest_pos()
     {
-        egui::Area::new(egui::Id::new("sql_drag_label"))
+        egui::Area::new(egui::Id::unique("sql_drag_label"))
             .order(egui::Order::Tooltip)
             .interactable(false)
             .fixed_pos(pos + egui::vec2(14.0, 10.0))

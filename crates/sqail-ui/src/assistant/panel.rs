@@ -14,7 +14,7 @@ const EXAMPLES: [&str; 3] = [
 ];
 
 pub fn input_id() -> egui::Id {
-    egui::Id::new("assistant-input")
+    egui::Id::unique("assistant-input")
 }
 
 /// What a click in the conversation asks the app to do.
@@ -60,13 +60,14 @@ pub fn ui(ui: &mut egui::Ui, app: &mut SqailApp) {
             .as_ref()
             .map_or(app.settings.assistant.provider, |c| c.provider);
         ui.add_enabled_ui(!locked, |ui| {
-            egui::ComboBox::from_id_salt("assistant-provider")
+            let picker = egui::ComboBox::from_id_salt("assistant-provider")
                 .selected_text(provider.label())
                 .show_ui(ui, |ui| {
                     for p in Provider::ALL {
                         ui.selectable_value(&mut provider, p, p.label());
                     }
                 });
+            crate::theme::name_widget(&picker.response, "Assistant provider");
         })
         .response
         .on_disabled_hover_text("Start a new chat to switch");

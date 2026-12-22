@@ -279,6 +279,8 @@ fn filter_reveals_matches() {
             nullable: true,
             default: None,
             primary_key: false,
+            identity: None,
+            generated: None,
         }]),
     );
     h.run_steps(2);
@@ -661,6 +663,8 @@ fn clicked_row_is_selected() {
             nullable: true,
             default: None,
             primary_key: false,
+            identity: None,
+            generated: None,
         }]),
     );
     h.run_steps(2);

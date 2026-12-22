@@ -264,7 +264,9 @@ type's kind or a synonym's target; services before this route answer 404),
 and
 `columns`, `indexes`, `foreign-keys` and `privileges`, each with
 `?schema=&name=` for a table (`schema` defaults to the connection's current
-schema). A routine's `table_valued` flag (omitted when false) marks a
+schema). A column's optional `identity` (`always`, `seed`, `increment`)
+and `generated` (`expression`, `stored`) describe identity and generated
+(computed) columns; such a column has no `default`. A routine's `table_valued` flag (omitted when false) marks a
 function that returns a table: a SQL Server inline or multi-statement
 table-valued function, a PostgreSQL set-returning function. On PostgreSQL
 a routine's `arguments` are its identity arguments (`a integer, b text`),

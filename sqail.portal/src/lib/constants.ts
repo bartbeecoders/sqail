@@ -25,7 +25,7 @@ export const FEATURES = [
     icon: "Zap",
     accent: "cyan",
     title: "Fast",
-    headline: "A million rows in under a second.",
+    headline: "A million rows in about a second.",
     description:
       "Native Rust with a GPU-rendered UI. Results stream in while you scroll, sort and copy, and the grid stays smooth with millions of rows.",
   },
@@ -51,7 +51,23 @@ export const FEATURES = [
     title: "Edit & export",
     headline: "Change data safely, take it anywhere.",
     description:
-      "Edit single-table results in place and apply them in one transaction. Export to CSV, JSON, Excel or SQL, or stream the whole query straight to a file.",
+      "Edit single-table results in place, paste from a spreadsheet, and apply it all in one transaction. Import CSV, and export to CSV, JSON, Excel or SQL.",
+  },
+  {
+    icon: "Sparkles",
+    accent: "yellow",
+    title: "AI assistant",
+    headline: "Knows your schema, can't change it.",
+    description:
+      "Ask about your data or have a query written, with the Claude Code or Grok you already use. It works through read-only tools and shows every query it runs.",
+  },
+  {
+    icon: "PencilRuler",
+    accent: "cyan",
+    title: "Table designer",
+    headline: "Change tables without the ALTER puzzle.",
+    description:
+      "Columns, indexes, primary keys and permissions in one window. You review the statements, and they run in one transaction.",
   },
   {
     icon: "Keyboard",
@@ -60,6 +76,14 @@ export const FEATURES = [
     headline: "Every action is one shortcut away.",
     description:
       "Statement-aware Ctrl+Enter, schema-aware completion, a formatter, a command palette and quick open. Every key binding can be changed.",
+  },
+  {
+    icon: "Palette",
+    accent: "cyan",
+    title: "Yours",
+    headline: "Looks and works the way you like.",
+    description:
+      "Nord, Tokyo Night, Gruvbox, Catppuccin and more, or the colours of your Omarchy theme. Pin tabs, group connections in folders, keep snippets and history.",
   },
   {
     icon: "GitBranch",
@@ -79,7 +103,7 @@ export const DATABASES = [
   },
   {
     name: "SQL Server",
-    description: "SQL or Windows authentication, named instances, GO batches, PRINT and RAISERROR messages.",
+    description: "SQL Server and Azure SQL, with SQL, Windows or Microsoft Entra sign-in. Named instances, GO batches, PRINT and RAISERROR messages.",
     color: "#CC2927",
   },
   {
@@ -91,6 +115,7 @@ export const DATABASES = [
 
 export const NAV_ITEMS = [
   { label: "Features", href: "#features" },
+  { label: "What's new", href: "#whats-new" },
   { label: "Screenshots", href: "#screenshots" },
   { label: "Service", href: "#service" },
   { label: "Databases", href: "#databases" },

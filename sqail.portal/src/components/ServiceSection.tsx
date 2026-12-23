@@ -1,5 +1,6 @@
 import { ClipboardList, KeyRound, Lock, MonitorCog, Network, Server } from "lucide-react";
 import { docUrl } from "../lib/constants";
+import { screenshot } from "../lib/screenshots";
 
 const POINTS = [
   {
@@ -83,6 +84,20 @@ export default function ServiceSection() {
             ))}
           </div>
         </div>
+
+        <figure className="mt-16">
+          <img
+            src={screenshot("admin")}
+            alt="The Connections page of the sqail-service admin page"
+            width={2560}
+            height={1280}
+            loading="lazy"
+            className="h-auto w-full rounded-2xl border border-border"
+          />
+          <figcaption className="mt-4 text-center text-sm text-text-muted">
+            The admin page: add a database once, and hand out tokens instead of passwords.
+          </figcaption>
+        </figure>
       </div>
     </section>
   );

@@ -146,12 +146,22 @@ export default function Downloads() {
             <div className="rounded-lg border border-border px-4 py-3">
               <span className="block text-sm font-semibold text-text-primary">Arch / Omarchy</span>
               <span className="block text-xs text-text-dim">
-                Build the package: <code className="text-brand-cyan">makepkg -si</code> in{" "}
-                <code className="text-brand-cyan">packaging/arch/</code>
+                Take the <code className="text-brand-cyan">PKGBUILD</code> from the{" "}
+                <a href={`${RELEASES_URL}/latest`} className="text-brand-cyan hover:underline">
+                  latest release
+                </a>{" "}
+                and run <code className="text-brand-cyan">makepkg -si</code>
               </span>
             </div>
           </PlatformCard>
         </div>
+
+        <p className="mt-6 text-sm text-text-muted">
+          Every package is signed with a build provenance attestation.{" "}
+          <a href={docUrl("security.md")} className="text-brand-cyan hover:underline">
+            How to verify a download
+          </a>
+        </p>
 
         {platform === "macos" && (
           <div className="mt-8 rounded-xl border border-brand-yellow/40 bg-brand-yellow/5 p-5 text-left">
@@ -170,7 +180,7 @@ export default function Downloads() {
         <div className="mt-8 flex items-start gap-3 rounded-xl border border-border bg-bg-primary p-5 text-left">
           <History size={18} className="mt-0.5 shrink-0 text-text-dim" />
           <p className="text-sm text-text-muted">
-            Looking for the previous sqail (0.x, built with Tauri, with AI features, MySQL and macOS)? It is no
+            Looking for the previous sqail (0.x, built with Tauri, with MySQL and macOS)? It is no
             longer developed, but{" "}
             <a href={LEGACY_URL} className="text-brand-cyan hover:underline">
               v{LEGACY_VERSION}

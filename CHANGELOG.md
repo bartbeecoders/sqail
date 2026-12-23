@@ -36,7 +36,12 @@ the Tauri app that came before it (0.x) lives in `sqail-legacy/`.
 - Catalog reads that SQL Server picks as a deadlock victim are retried (#173).
 - Updated dependencies, among them rustls 0.23.49.
 
-## 1.5.0 — 2026-12-23
+## 1.5.0 — 2026-12-22
+
+Edit query results like a spreadsheet, get exact copies and exports, and ask
+an assistant that can read query plans. The schema tree finds and shows more,
+and almost thirty fixes make transactions, SQL Server scripts and files
+behave the way you expect.
 
 ### sqail
 

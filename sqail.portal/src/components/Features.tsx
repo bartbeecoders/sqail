@@ -1,4 +1,14 @@
-import { Zap, GitBranch, ShieldCheck, Database, Table, Keyboard } from "lucide-react";
+import {
+  Database,
+  GitBranch,
+  Keyboard,
+  Palette,
+  PencilRuler,
+  ShieldCheck,
+  Sparkles,
+  Table,
+  Zap,
+} from "lucide-react";
 import { FEATURES } from "../lib/constants";
 
 const ICON_MAP: Record<string, React.ReactNode> = {
@@ -8,6 +18,9 @@ const ICON_MAP: Record<string, React.ReactNode> = {
   Database: <Database size={24} />,
   Table: <Table size={24} />,
   Keyboard: <Keyboard size={24} />,
+  Sparkles: <Sparkles size={24} />,
+  PencilRuler: <PencilRuler size={24} />,
+  Palette: <Palette size={24} />,
 };
 
 export default function Features() {
@@ -16,7 +29,7 @@ export default function Features() {
       <div className="mx-auto max-w-6xl px-6">
         <div className="mb-16 text-center">
           <h2 className="mb-4 text-3xl font-bold text-text-primary sm:text-4xl">
-            Six things sqail does well
+            What sqail does well
           </h2>
           <p className="mx-auto max-w-2xl text-text-muted">
             A focused tool for people who write SQL all day: quick to start,

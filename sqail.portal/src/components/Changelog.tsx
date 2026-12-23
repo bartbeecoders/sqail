@@ -41,31 +41,38 @@ function parse(md: string): Entry[] {
   return entries;
 }
 
-/** `code`, **bold** and [links](url); relative links point into the repository. */
+/** `code`, **bold**, *italic*, [links](url) and #123; relative links point into the repository. */
 function inline(text: string): ReactNode[] {
   const out: ReactNode[] = [];
-  const re = /`([^`]+)`|\*\*([^*]+)\*\*|\[([^\]]+)\]\(([^)]+)\)/g;
+  const re = /`` ?(.+?) ?``|`([^`]+)`|\*\*(.+?)\*\*|\*([^*\s][^*]*)\*|\[([^\]]+)\]\(([^)]+)\)|#(\d+)\b/g;
   let last = 0;
   for (const m of text.matchAll(re)) {
     out.push(text.slice(last, m.index));
     const key = m.index;
-    if (m[1] !== undefined) {
+    const code = m[1] ?? m[2];
+    if (code !== undefined) {
       out.push(
         <code key={key} className="rounded bg-bg-card px-1 py-0.5 text-xs text-text-primary">
-          {m[1]}
+          {code}
         </code>,
       );
-    } else if (m[2] !== undefined) {
+    } else if (m[3] !== undefined) {
       out.push(
         <strong key={key} className="text-text-primary">
-          {m[2]}
+          {inline(m[3])}
         </strong>,
       );
+    } else if (m[4] !== undefined) {
+      out.push(<em key={key}>{inline(m[4])}</em>);
     } else {
-      const href = /^https?:/.test(m[4]) ? m[4] : `${GITHUB_URL}/blob/main/${m[4]}`;
+      const url = m[7] ? `${GITHUB_URL}/issues/${m[7]}` : m[6];
       out.push(
-        <a key={key} href={href} className="text-brand-cyan hover:underline">
-          {m[3]}
+        <a
+          key={key}
+          href={/^https?:/.test(url) ? url : `${GITHUB_URL}/blob/main/${url}`}
+          className="text-brand-cyan hover:underline"
+        >
+          {m[7] ? `#${m[7]}` : m[5]}
         </a>,
       );
     }
@@ -77,45 +84,87 @@ function inline(text: string): ReactNode[] {
 
 const RELEASES = parse(CHANGELOG);
 
+function Items({ items }: { items: string[] }) {
+  return (
+    <ul className="space-y-1.5 pl-4">
+      {items.map((item) => (
+        <li
+          key={item}
+          className="relative text-sm leading-relaxed text-text-muted before:absolute before:top-2.5 before:-left-3 before:h-1 before:w-1 before:rounded-full before:bg-text-dim"
+        >
+          {inline(item)}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** What's new first; the fixes ("**Fix:** …") fold away behind their count. */
+function SectionItems({ items }: { items: string[] }) {
+  const isFix = (item: string) => item.startsWith("**Fix:**");
+  const fixes = items.filter(isFix).map((item) => item.replace(/^\*\*Fix:\*\*\s*/, ""));
+  const news = items.filter((item) => !isFix(item));
+  if (!news.length || fixes.length < 4) return <Items items={items} />;
+  return (
+    <>
+      <Items items={news} />
+      <details className="mt-3">
+        <summary className="cursor-pointer text-sm font-medium text-brand-cyan hover:underline">
+          {fixes.length} fixes
+        </summary>
+        <div className="mt-2">
+          <Items items={fixes} />
+        </div>
+      </details>
+    </>
+  );
+}
+
+function Notes({ release }: { release: Entry }) {
+  return (
+    <div className="mt-4">
+      {release.intro && <p className="mb-5 text-sm leading-relaxed text-text-muted">{inline(release.intro)}</p>}
+      <div className="space-y-5">
+        {release.sections.map((section) => (
+          <div key={section.title}>
+            <h4 className="mb-2 text-sm font-semibold text-brand-yellow">{section.title}</h4>
+            <SectionItems items={section.items} />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export default function Changelog() {
+  const [latest, ...older] = RELEASES;
   return (
     <section id="changelog" className="py-24">
       <div className="mx-auto max-w-4xl px-6">
-        <h2 className="mb-4 text-center text-3xl font-bold text-text-primary sm:text-4xl">Changelog</h2>
-        <p className="mb-12 text-center text-text-muted">What&apos;s new in each release.</p>
+        <h2 className="mb-4 text-center text-3xl font-bold text-text-primary sm:text-4xl">Release notes</h2>
+        <p className="mb-12 text-center text-text-muted">Everything that changed, release by release.</p>
 
-        <div className="space-y-10">
-          {RELEASES.map((release, idx) => (
-            <div key={release.version} className="rounded-xl border border-border bg-bg-section p-6 sm:p-8">
-              <div className="mb-4 flex flex-wrap items-center gap-3">
-                <h3 className="text-xl font-bold text-text-primary">v{release.version}</h3>
-                {idx === 0 && (
-                  <span className="rounded-full bg-brand-cyan/15 px-2.5 py-0.5 text-xs font-semibold text-brand-cyan">
-                    latest
-                  </span>
-                )}
-                {release.date && <span className="text-sm text-text-dim">{release.date}</span>}
-              </div>
-              {release.intro && <p className="mb-5 text-sm text-text-muted">{inline(release.intro)}</p>}
+        <div className="rounded-xl border border-border bg-bg-section p-6 sm:p-8">
+          <div className="flex flex-wrap items-center gap-3">
+            <h3 className="text-xl font-bold text-text-primary">v{latest.version}</h3>
+            <span className="rounded-full bg-brand-cyan/15 px-2.5 py-0.5 text-xs font-semibold text-brand-cyan">
+              latest
+            </span>
+            {latest.date && <span className="text-sm text-text-dim">{latest.date}</span>}
+          </div>
+          <Notes release={latest} />
+        </div>
 
-              <div className="space-y-5">
-                {release.sections.map((section) => (
-                  <div key={section.title}>
-                    <h4 className="mb-2 text-sm font-semibold text-brand-yellow">{section.title}</h4>
-                    <ul className="space-y-1.5 pl-4">
-                      {section.items.map((item, i) => (
-                        <li
-                          key={i}
-                          className="relative text-sm leading-relaxed text-text-muted before:absolute before:top-2.5 before:-left-3 before:h-1 before:w-1 before:rounded-full before:bg-text-dim"
-                        >
-                          {inline(item)}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                ))}
-              </div>
-            </div>
+        <h3 className="mt-12 mb-4 text-lg font-semibold text-text-primary">Earlier releases</h3>
+        <div className="space-y-3">
+          {older.map((release) => (
+            <details key={release.version} className="rounded-xl border border-border bg-bg-section px-6 py-4">
+              <summary className="cursor-pointer">
+                <span className="font-semibold text-text-primary">v{release.version}</span>
+                {release.date && <span className="ml-3 text-sm text-text-dim">{release.date}</span>}
+              </summary>
+              <Notes release={release} />
+            </details>
           ))}
         </div>
       </div>

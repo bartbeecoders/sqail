@@ -22,8 +22,15 @@ const SHORTCUTS: [string, string][] = [
   ["Ctrl+P", "Quick open: a table or snippet"],
   ["Ctrl+T / Ctrl+W", "New / close tab"],
   ["Ctrl+O / Ctrl+S / Ctrl+Shift+S", "Open / save / save as"],
-  ["Ctrl+F", "Find and replace"],
-  ["F2", "Edit the selected cell (in edit mode)"],
+  ["Ctrl+/", "Comment or uncomment the selected lines"],
+  ["Ctrl+F / Ctrl+H", "Find and replace"],
+  ["F3 / Shift+F3", "Find next / previous"],
+  ["Ctrl+Shift+A", "Open or close the AI assistant"],
+  ["Ctrl+Shift+B", "Open or close the sidebar"],
+  ["Ctrl+,", "Settings"],
+  ["Arrows / Shift+arrows", "Move or extend the selection in the result grid"],
+  ["F2, Enter or just type", "Edit the selected cell (in edit mode)"],
+  ["Ctrl+V", "Paste a block into the grid (in edit mode)"],
 ];
 
 const DOCS: [string, string, string][] = [
@@ -54,7 +61,7 @@ const SECTIONS: DocSection[] = [
             next to it, creates a token for you and pins its certificate. There is nothing else to set up.
           </li>
           <li>
-            Click <span className={kbd}>+ Add</span> next to Connections and enter a PostgreSQL, SQL Server or
+            Click <span className={kbd}>+ Connection</span> in the sidebar and enter a PostgreSQL, SQL Server or
             SQLite connection. The password goes to the service, encrypted, and never comes back.
           </li>
           <li>

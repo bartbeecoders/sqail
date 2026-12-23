@@ -26,6 +26,7 @@ scripts/smoke.sh          # end-to-end curl test against all three engines
 cargo test -p sqail-ui                                   # headless UI tests (egui_kittest + wgpu); screenshots in target/ui-shots/
 cargo run --profile fuzz -p sqail-fuzz -- 60             # time-boxed fuzzer
 SQAIL_BLESS=1 cargo test -p sqail-service --test it openapi   # regenerate docs/openapi.json
+scripts/portal-shots.sh   # redo the sqail.io screenshots; run from the release tag (needs scripts/db.sh up, Linux only)
 scripts/package-linux.sh / scripts/package-windows.ps1  # release packages into dist/
 ```
 

@@ -103,7 +103,7 @@ export const DATABASES = [
   },
   {
     name: "SQL Server",
-    description: "SQL Server and Azure SQL, with SQL, Windows or Microsoft Entra sign-in. Named instances, GO batches, PRINT and RAISERROR messages.",
+    description: "SQL Server and Azure SQL, with SQL, Windows or Microsoft Entra sign-in, MFA included. Strict encryption (TDS 8.0), named instances, GO batches, PRINT and RAISERROR messages.",
     color: "#CC2927",
   },
   {

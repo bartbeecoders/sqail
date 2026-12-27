@@ -5,23 +5,26 @@
 //! before it expires. Secrets and tokens never reach the logs or error
 //! messages; errors carry Entra's own explanation (`AADSTS…`).
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
-use sqail_proto::MssqlAuth;
+use sqail_proto::{
+    ENTRA_AUTHORITY as AUTHORITY, ENTRA_SQL_APP as SQLCLIENT_APP, ENTRA_SQL_SCOPE, MssqlAuth,
+    valid_entra_tenant,
+};
 use tokio::sync::Mutex;
 
 use super::{DbError, Result};
 
-/// Microsoft.Data.SqlClient's public client app, which SSMS and ADO.NET use
-/// for Entra password sign-in.
-const SQLCLIENT_APP: &str = "2fd908ad-0664-4344-b9be-cd3e8b574c38";
 /// The Azure CLI's public client app, pre-authorized for Resource Manager.
 const AZURE_CLI_APP: &str = "04b07795-8ddb-461a-bbee-02f9e1bf7b46";
-const AUTHORITY: &str = "https://login.microsoftonline.com";
 /// Azure Instance Metadata Service (VMs, VM scale sets, AKS node identity).
 const IMDS: &str = "http://169.254.169.254/metadata/identity/oauth2/token";
 const REFRESH_MARGIN: Duration = Duration::from_secs(300);
+
+/// Stores the refresh token that replaces the one just used.
+pub type SaveRefreshToken = Arc<dyn Fn(&str) + Send + Sync>;
 
 /// What a token is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,7 +39,7 @@ impl Audience {
     /// Token scope (v2 endpoints).
     fn scope(self) -> &'static str {
         match self {
-            Audience::Sql => "https://database.windows.net/.default",
+            Audience::Sql => ENTRA_SQL_SCOPE,
             Audience::Arm => "https://management.azure.com/.default",
         }
     }
@@ -69,6 +72,14 @@ enum Flow {
         tenant: String,
         client_id: String,
         secret: String,
+    },
+    /// A browser sign-in, done by the client.
+    Interactive {
+        tenant: String,
+        client_id: String,
+        /// Entra returns a new one with every access token.
+        refresh: Mutex<String>,
+        save: Option<SaveRefreshToken>,
     },
     ManagedIdentity {
         client_id: Option<String>,
@@ -116,6 +127,28 @@ impl Entra {
                 user: user.trim().into(),
                 password: secret("password")?,
             },
+            MssqlAuth::EntraInteractive {
+                tenant, client_id, ..
+            } => {
+                if audience != Audience::Sql {
+                    return Err(DbError::Invalid(
+                        "a browser sign-in to Azure SQL can't list Azure subscriptions; use a \
+                         connection with another Microsoft Entra method"
+                            .into(),
+                    ));
+                }
+                let refresh = password.filter(|p| !p.is_empty()).ok_or_else(|| {
+                    DbError::Invalid(format!("not signed in to Microsoft Entra; {SIGN_IN}"))
+                })?;
+                Flow::Interactive {
+                    tenant: tenant_of(tenant.as_deref().unwrap_or("organizations"))?,
+                    client_id: nonempty(client_id.as_deref())
+                        .unwrap_or(SQLCLIENT_APP)
+                        .into(),
+                    refresh: Mutex::new(refresh.into()),
+                    save: None,
+                }
+            }
             MssqlAuth::EntraServicePrincipal { tenant, client_id } => Flow::ServicePrincipal {
                 tenant: tenant_of(tenant)?,
                 client_id: client_id.trim().into(),
@@ -146,6 +179,15 @@ impl Entra {
             http,
             cached: Mutex::new(None),
         }))
+    }
+
+    /// Call `f` with each new refresh token, so that a sign-in in regular use
+    /// doesn't run out.
+    pub fn on_refresh_token(mut self, f: Option<SaveRefreshToken>) -> Self {
+        if let Flow::Interactive { save, .. } = &mut self.flow {
+            *save = f;
+        }
+        self
     }
 
     /// A valid access token, from the cache or freshly fetched.
@@ -190,6 +232,17 @@ impl Entra {
                 ("client_secret", secret),
                 ("scope", scope),
             ]),
+            Flow::Interactive {
+                tenant,
+                client_id,
+                refresh,
+                ..
+            } => self.http.post(token_url(tenant)).form(&[
+                ("grant_type", "refresh_token"),
+                ("client_id", client_id),
+                ("scope", &format!("{scope} offline_access")),
+                ("refresh_token", refresh.lock().await.as_str()),
+            ]),
             Flow::ManagedIdentity { client_id } => {
                 let mut query = vec![("resource", self.audience.resource())];
                 if let Some(id) = client_id {
@@ -228,7 +281,25 @@ impl Entra {
             .await
             .map_err(|_| format!("unexpected response (HTTP {status})"))?;
         if !status.is_success() {
-            return Err(error_of(&body).unwrap_or_else(|| format!("HTTP {status}")));
+            let mut msg = error_of(&body).unwrap_or_else(|| format!("HTTP {status}"));
+            // The sign-in expired or was revoked, or a policy wants MFA again.
+            if matches!(self.flow, Flow::Interactive { .. })
+                && matches!(
+                    body["error"].as_str(),
+                    Some("invalid_grant" | "interaction_required")
+                )
+            {
+                msg = format!("{} ({SIGN_IN})", msg.trim_end_matches('.'));
+            }
+            return Err(msg);
+        }
+        if let Flow::Interactive { refresh, save, .. } = &self.flow
+            && let Some(new) = body["refresh_token"].as_str().filter(|t| !t.is_empty())
+        {
+            *refresh.lock().await = new.to_string();
+            if let Some(save) = save {
+                save(new);
+            }
         }
         let token = body["access_token"]
             .as_str()
@@ -239,6 +310,8 @@ impl Entra {
     }
 }
 
+const SIGN_IN: &str = "edit the connection in sqail and sign in again";
+
 fn nonempty(s: Option<&str>) -> Option<&str> {
     s.map(str::trim).filter(|s| !s.is_empty())
 }
@@ -246,11 +319,7 @@ fn nonempty(s: Option<&str>) -> Option<&str> {
 /// A tenant ID or domain; it becomes part of the token URL's path.
 fn tenant_of(t: &str) -> Result<String> {
     let t = t.trim();
-    if t.is_empty()
-        || !t
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
-    {
+    if !valid_entra_tenant(t) {
         return Err(DbError::Invalid(
             "tenant must be a tenant ID or a domain such as contoso.onmicrosoft.com".into(),
         ));
@@ -311,9 +380,18 @@ mod tests {
                         c1.fetch_add(1, Ordering::SeqCst);
                         async move {
                             let aud = if f["scope"].contains("management") { "arm" } else { "sql" };
-                            assert!(
-                                f["scope"] == Audience::Sql.scope() || f["scope"] == Audience::Arm.scope()
-                            );
+                            let scope = f["scope"].trim_end_matches(" offline_access");
+                            assert!(scope == Audience::Sql.scope() || scope == Audience::Arm.scope());
+                            if f["grant_type"] == "refresh_token" {
+                                // rt0 → rt1 → rt2, then expired.
+                                let n: usize = f["refresh_token"][2..].parse().unwrap();
+                                if n < 2 {
+                                    return (StatusCode::OK, Json(json!({
+                                        "access_token": format!("mfa{n}-{tenant}-{}", f["client_id"]),
+                                        "refresh_token": format!("rt{}", n + 1),
+                                        "expires_in": 3599})));
+                                }
+                            }
                             let ok = match f["grant_type"].as_str() {
                                 "password" => f["password"] == "pw",
                                 "client_credentials" => f["client_secret"] == "secret",
@@ -424,6 +502,34 @@ mod tests {
             client_id: Some("uami".into()),
         };
         assert_eq!(entra(&base, user, None).token().await.unwrap(), "mi-uami");
+    }
+
+    #[tokio::test]
+    async fn browser_sign_in_refreshes_and_keeps_the_newest_token() {
+        let (base, _) = fake_entra().await;
+        let auth = MssqlAuth::EntraInteractive {
+            user: None,
+            tenant: None,
+            client_id: None,
+        };
+        let saved = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = saved.clone();
+        let e = entra(&base, auth.clone(), Some("rt0")).on_refresh_token(Some(Arc::new(
+            move |t: &str| sink.lock().unwrap().push(t.to_string()),
+        )));
+        for n in 0..2 {
+            assert_eq!(
+                e.token().await.unwrap(),
+                format!("mfa{n}-organizations-{SQLCLIENT_APP}")
+            );
+            *e.cached.lock().await = None;
+        }
+        assert_eq!(*saved.lock().unwrap(), ["rt1", "rt2"]);
+        let msg = e.token().await.unwrap_err().to_string();
+        assert!(msg.contains("sign in again"), "{msg}");
+
+        assert!(Entra::from_auth(&auth, None).is_err(), "not signed in");
+        assert!(Entra::for_audience(&auth, Some("rt0"), Audience::Arm).is_err());
     }
 
     #[tokio::test]

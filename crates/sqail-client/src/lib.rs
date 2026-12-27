@@ -14,6 +14,7 @@
 //! # Ok(()) }
 //! ```
 
+pub mod entra;
 mod tls;
 
 use std::pin::Pin;

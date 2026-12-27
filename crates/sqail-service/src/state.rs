@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::ops::Deref;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use governor::DefaultKeyedRateLimiter;
@@ -74,6 +74,11 @@ impl AppState {
             control,
             token_touched: Mutex::new(HashMap::new()),
         }))
+    }
+
+    /// For what lives inside the state itself, such as a pool's driver.
+    pub fn downgrade(&self) -> Weak<Inner> {
+        Arc::downgrade(&self.0)
     }
 
     pub fn touch_token(&self, id: Uuid) {

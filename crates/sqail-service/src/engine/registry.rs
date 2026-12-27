@@ -7,6 +7,7 @@ use chrono::{DateTime, Utc};
 use sqail_proto::ConnectionParams;
 use uuid::Uuid;
 
+use super::entra::SaveRefreshToken;
 use super::mssql::MssqlDriver;
 use super::pg::PgDriver;
 use super::sqlite::{PathPolicy, SqliteDriver};
@@ -20,6 +21,9 @@ pub struct DriverSpec<'a> {
     pub ssl_client_key: Option<&'a str>,
     pub read_only: bool,
     pub sqlite: PathPolicy<'a>,
+    /// Keeps the newest refresh token of a browser sign-in; `None` for
+    /// one-off connections.
+    pub save_refresh_token: Option<SaveRefreshToken>,
 }
 
 pub fn build_driver(spec: &DriverSpec<'_>) -> Result<Arc<dyn Driver>> {
@@ -30,7 +34,12 @@ pub fn build_driver(spec: &DriverSpec<'_>) -> Result<Arc<dyn Driver>> {
             spec.ssl_client_key,
             spec.read_only,
         )?),
-        ConnectionParams::Mssql(p) => Arc::new(MssqlDriver::new(p, spec.password, spec.read_only)?),
+        ConnectionParams::Mssql(p) => Arc::new(MssqlDriver::new(
+            p,
+            spec.password,
+            spec.read_only,
+            spec.save_refresh_token.clone(),
+        )?),
         ConnectionParams::Sqlite(p) => Arc::new(SqliteDriver::new(p, spec.read_only, spec.sqlite)?),
         ConnectionParams::Other(_) => return Err(DbError::unknown_engine()),
     })

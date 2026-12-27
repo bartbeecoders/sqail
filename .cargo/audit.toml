@@ -2,5 +2,7 @@
 # RUSTSEC-2026-0097: rand 0.7 "unsound with a custom logger using rand::rng()",
 #   pulled in only by tiberius' Windows-only `winauth` (integrated auth); sqail
 #   never installs a logger that calls rand. Revisit when tiberius drops it.
+# RUSTSEC-2026-0724: zbus before 6.9; only in the UI tests' accesskit_unix, the
+#   app uses a fixed version. deny.toml keeps other crates off the old one.
 [advisories]
-ignore = ["RUSTSEC-2026-0097"]
+ignore = ["RUSTSEC-2026-0097", "RUSTSEC-2026-0724"]

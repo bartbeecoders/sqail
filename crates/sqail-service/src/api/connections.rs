@@ -83,6 +83,15 @@ fn validate(state: &AppState, input: &ConnectionInput) -> ApiResult<()> {
     }
 }
 
+/// Whether a secret stored for `saved` may be used with `new`. The refresh
+/// token of a browser sign-in is not a password: it must never go to a
+/// database server, nor a password to Entra as a token.
+fn secret_fits(new: &ConnectionParams, saved: &ConnectionParams) -> bool {
+    let interactive =
+        |p: &ConnectionParams| matches!(p, ConnectionParams::Mssql(m) if m.auth.is_interactive());
+    interactive(new) == interactive(saved)
+}
+
 fn record<'a>(
     input: &'a ConnectionInput,
     secret: Option<&'a str>,
@@ -123,7 +132,9 @@ pub async fn create(
     let secret = match input.password.as_deref() {
         Some(pw) if !pw.is_empty() => Some(state.key.encrypt(pw)?),
         Some(_) => None,
-        None => source.and_then(|s| s.secret),
+        None => source
+            .filter(|s| secret_fits(&input.params, &s.info.params))
+            .and_then(|s| s.secret),
     };
     let id =
         state
@@ -149,7 +160,9 @@ pub async fn update(
     let existing = load_connection(&state, id)?;
     let ssl = resolve_ssl_key(&state, &input, Some(&existing))?;
     let secret = match input.password.as_deref() {
-        None => existing.secret,
+        None => existing
+            .secret
+            .filter(|_| secret_fits(&input.params, &existing.info.params)),
         Some("") => None,
         Some(pw) => Some(state.key.encrypt(pw)?),
     };
@@ -264,6 +277,7 @@ pub async fn databases_unsaved(
             ssl_client_key: ssl_key.plain.as_deref(),
             read_only: input.read_only,
             sqlite: state.config.sqlite_paths(),
+            save_refresh_token: None,
         })?;
         let mut conn = driver.connect().await?;
         introspect::databases(conn.as_mut()).await
@@ -455,8 +469,10 @@ fn prepare_unsaved(
     let password = match input.password.as_deref() {
         Some(pw) => Some(pw.to_string()),
         None => match &stored {
-            Some(saved) => decrypt_password(state, saved)?,
-            None => None,
+            Some(saved) if secret_fits(&input.params, &saved.info.params) => {
+                decrypt_password(state, saved)?
+            }
+            _ => None,
         },
     };
     let ssl = resolve_ssl_key(state, input, stored.as_ref())?;
@@ -478,6 +494,7 @@ async fn run_test(
             ssl_client_key,
             read_only,
             sqlite: state.config.sqlite_paths(),
+            save_refresh_token: None,
         })?;
         let mut conn = driver.connect().await?;
         conn.server_version().await

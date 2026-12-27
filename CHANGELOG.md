@@ -5,6 +5,26 @@ All notable changes to sqail and sqail-service. Versions follow
 `v<version>`. Version 1.0.0 was released as sqail2 (tag `sqail2-v1.0.0`);
 the Tauri app that came before it (0.x) lives in `sqail-legacy/`.
 
+## Unreleased
+
+### sqail
+
+- **Copy and paste work with other programs again.** 1.5.1 only copied and
+  pasted within sqail itself.
+- **Azure SQL with Microsoft Entra MFA.** *Microsoft Entra MFA (browser)* signs
+  you in on Microsoft's own page, with whatever MFA your account needs. The
+  connection then stays signed in.
+- **Strict encryption** (TDS 8.0) for Azure SQL and SQL Server 2022 or later:
+  TLS from the first byte, and the server certificate is always checked.
+- Updated the Linux Secret Service client (zbus, RUSTSEC-2026-0724).
+
+### sqail-service
+
+- `auth` method `entra_interactive` (the password is a refresh token, renewed
+  as it is used) and `encrypt` value `strict` for SQL Server profiles. An older
+  sqail can't list the connections of a service that has one of these, so
+  update sqail first.
+
 ## 1.5.1 — 2026-12-27
 
 ### sqail

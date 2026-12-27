@@ -286,6 +286,119 @@ fn a_damaged_workspace_is_kept_and_reported() {
     drop(e.dir);
 }
 
+/// eframe's clipboard and links are opt-in features. Without `clipboard`,
+/// egui quietly uses one of its own: nothing from another program can be
+/// pasted, and headless tests can't tell.
+#[test]
+fn eframe_has_the_system_clipboard_and_links() {
+    let toml: toml::Table = include_str!("../Cargo.toml").parse().unwrap();
+    let features = toml["dependencies"]["eframe"]["features"]
+        .as_array()
+        .unwrap();
+    for f in ["clipboard", "links"] {
+        assert!(features.iter().any(|v| v.as_str() == Some(f)), "{f}");
+    }
+}
+
+/// An Azure SQL connection with a browser sign-in and strict encryption:
+/// paste the server name, sign in (the result is canned), save, edit.
+#[test]
+fn azure_mfa_connection() {
+    use sqail_client::entra::SignedIn;
+    use sqail_client::proto::{MssqlAuth, MssqlEncrypt};
+    use sqail_ui::dialogs::{ConnForm, Dialog};
+
+    let e = env();
+    let mut h = app([1280.0, 800.0]);
+    wait(&mut h, "service connection", |h| {
+        h.service.status == ServiceStatus::Connected
+    });
+    h.state_mut().dialog = Dialog::Connection(Box::new(ConnForm::new_default()));
+    h.run_steps(5);
+    h.get_by_label("SQL Server").click();
+    h.run_steps(5);
+
+    h.get_by_label("Host").focus();
+    h.step();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.step();
+    h.event(egui::Event::Paste("first.database.windows.net".into()));
+    h.run_steps(2);
+    assert_eq!(
+        h.get_by_label("Host").value().as_deref(),
+        Some("first.database.windows.net")
+    );
+
+    h.get_by_value("SQL login").click();
+    h.run_steps(3);
+    h.get_by_label("Microsoft Entra MFA (browser)").click();
+    h.run_steps(3);
+    assert!(h.query_by_label("Password").is_none());
+    h.get_by_label("Save").click();
+    h.run_steps(2);
+    h.get_by_label("Sign in with Microsoft first");
+
+    h.get_by_label("Sign in with Microsoft…").click();
+    h.run_steps(2);
+    h.get_by_label("Waiting for your browser…");
+    shot(&mut h, "conn-form-mfa-waiting");
+    h.get_by_label("Stop").click();
+    h.run_steps(2);
+    h.get_by_label("Sign in with Microsoft…");
+
+    let Dialog::Connection(f) = &mut h.state_mut().dialog else {
+        panic!("the form is open")
+    };
+    f.on_signed_in(
+        String::new(),
+        Ok(SignedIn {
+            account: Some("ann@contoso.com".into()),
+            refresh_token: "rt".into(),
+        }),
+    );
+    h.run_steps(2);
+    h.get_by_label("Signed in as ann@contoso.com");
+    h.get_by_value("Required").click();
+    h.run_steps(3);
+    h.get_by_label("Strict").click();
+    h.run_steps(3);
+    shot(&mut h, "conn-form-mfa");
+    h.get_by_label("Save").click();
+    let saved = |h: &SqailApp| {
+        let all = &h.service.connections;
+        all.iter().find(|c| c.name.starts_with("first.")).cloned()
+    };
+    wait(&mut h, "the saved connection", |h| saved(h).is_some());
+    let c = saved(h.state()).unwrap();
+    assert!(c.has_password);
+    let ConnectionParams::Mssql(p) = &c.params else {
+        panic!("{:?}", c.params)
+    };
+    assert_eq!(p.encrypt, MssqlEncrypt::Strict);
+    assert_eq!(
+        p.auth,
+        MssqlAuth::EntraInteractive {
+            user: Some("ann@contoso.com".into()),
+            tenant: None,
+            client_id: None
+        }
+    );
+
+    // Editing keeps the sign-in, until the client ID changes.
+    h.state_mut().dialog = Dialog::Connection(Box::new(ConnForm::edit(&c)));
+    h.run_steps(2);
+    h.get_by_label("Signed in as ann@contoso.com");
+    h.get_by_label("Client ID").focus();
+    h.step();
+    h.get_by_label("Client ID").type_text("my-app");
+    h.run_steps(2);
+    h.get_by_label("Sign in with Microsoft…");
+    drop(h);
+    drop(e.server);
+    drop(e.rt);
+    drop(e.dir);
+}
+
 /// The Azure discovery dialog with a canned result (no Azure needed): add
 /// the new databases, and see the existing one marked as added.
 #[test]

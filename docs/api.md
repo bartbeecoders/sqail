@@ -53,7 +53,7 @@ api $URL/v1/connections -d '{
 | `engine` | Fields |
 |---|---|
 | `postgres` | `host`, `port` (5432), `database`, `user`, `ssl_mode` (`disable` · `prefer` · `require` · `verify-ca` · `verify-full`), `ssl_root_cert`, `ssl_client_cert` |
-| `mssql` | `host`, `port` (1433), `instance`, `database`, `auth` (see below), `encrypt` (`off` · `on` · `required`), `trust_server_certificate` |
+| `mssql` | `host`, `port` (1433), `instance`, `database`, `auth` (see below), `encrypt` (`off` · `on` · `required` · `strict`, which ignores `trust_server_certificate`), `trust_server_certificate` |
 | `sqlite` | `path` (inside `sqlite.allowed_dirs`), `create` |
 
 SQL Server `auth`:
@@ -63,11 +63,13 @@ SQL Server `auth`:
 | `sql` | `user` | the login's password |
 | `integrated` | none (the service's Windows account) | nothing |
 | `entra_password` | `user`, optional `tenant` (default `organizations`), optional `client_id` (default: Microsoft's SqlClient app) | the Entra password |
+| `entra_interactive` | optional `user` (for display), `tenant` (default `organizations`) and `client_id` (default: Microsoft's SqlClient app) | a refresh token for that app, from a browser sign-in with scope `https://database.windows.net/.default offline_access`; the service stores its successors |
 | `entra_service_principal` | `tenant`, `client_id` | the client secret |
 | `entra_managed_identity` | optional `client_id` (a user-assigned identity) | nothing |
 
 `password` is write-only. On `PUT`, leaving it out keeps the stored password,
-and `""` clears it. Responses report only `has_password`.
+and `""` clears it. Responses report only `has_password`. A stored password
+is not kept or copied when the method changes to or from `entra_interactive`.
 
 `ssl_client_key` (PostgreSQL only) is write-only in the same way: leave it
 out to keep the stored key, and `""` clears it. Responses report only
@@ -94,7 +96,7 @@ Azure subscriptions that a SQL Server profile's Microsoft Entra ID identity
 can read: Azure SQL servers, SQL managed instances and PostgreSQL flexible
 servers. The service gets an Azure Resource Manager token with the profile's
 credentials (the Azure CLI's public client for `entra_password` without a
-`client_id`). Other profiles get `400`; a failed sign-in or subscription list
+`client_id`). Other profiles, and `entra_interactive`, get `400`; a failed sign-in or subscription list
 `502`. Servers or subscriptions that can't be listed are reported in
 `warnings` instead of failing the request:
 

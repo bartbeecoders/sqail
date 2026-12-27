@@ -32,6 +32,7 @@ use uuid::Uuid;
 
 use crate::auth::{Principal, require_token};
 use crate::engine::Pool;
+use crate::engine::entra::SaveRefreshToken;
 use crate::engine::registry::DriverSpec;
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
@@ -254,7 +255,39 @@ pub(crate) fn pool_for(
             ssl_client_key: ssl_key.as_deref(),
             read_only: stored.info.read_only,
             sqlite: state.config.sqlite_paths(),
+            save_refresh_token: refresh_token_saver(state, &stored),
         },
     )?;
     Ok((stored, pool))
+}
+
+/// Stores the refresh tokens that replace the profile's own, for profiles
+/// that signed in with a browser.
+fn refresh_token_saver(state: &AppState, stored: &StoredConnection) -> Option<SaveRefreshToken> {
+    let sqail_proto::ConnectionParams::Mssql(p) = &stored.info.params else {
+        return None;
+    };
+    if !p.auth.is_interactive() {
+        return None;
+    }
+    let id = stored.info.id;
+    let current = std::sync::Mutex::new(stored.secret.clone()?);
+    // Weak: the pool that holds this lives inside the state.
+    let state = state.downgrade();
+    Some(Arc::new(move |token: &str| {
+        let Some(state) = state.upgrade() else {
+            return;
+        };
+        let mut current = current.lock().unwrap_or_else(|e| e.into_inner());
+        let saved = state.key.encrypt(token).and_then(|new| {
+            if state.store.connection_rotate_secret(id, &current, &new)? {
+                *current = new;
+            }
+            Ok(())
+        });
+        // The stored token still works; only its expiry isn't extended.
+        if let Err(e) = saved {
+            tracing::warn!(connection = %id, error = %e, "could not store the renewed Entra sign-in");
+        }
+    }))
 }

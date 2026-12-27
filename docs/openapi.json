@@ -1099,7 +1099,7 @@
             "type": "object"
           },
           {
-            "description": "Microsoft Entra ID user and password (Azure SQL); the password goes in\n[`ConnectionInput::password`]. Accounts that require MFA cannot use it.",
+            "description": "Microsoft Entra ID user and password (Azure SQL); the password goes in\n[`ConnectionInput::password`]. Accounts that require MFA cannot use it;\nsee `entra_interactive`.",
             "properties": {
               "client_id": {
                 "description": "Public client app that signs in; Microsoft's SqlClient app when omitted.",
@@ -1128,6 +1128,42 @@
             },
             "required": [
               "user",
+              "method"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Microsoft Entra ID sign-in in a browser, with MFA (Azure SQL). The\nclient signs in with [`ENTRA_SQL_SCOPE`] and puts the refresh token in\n[`ConnectionInput::password`]; the service gets access tokens with it.",
+            "properties": {
+              "client_id": {
+                "description": "Public client app the refresh token was issued to; Microsoft's\nSqlClient app when omitted.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "method": {
+                "enum": [
+                  "entra_interactive"
+                ],
+                "type": "string"
+              },
+              "tenant": {
+                "description": "Tenant ID or domain; `organizations` when omitted.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "user": {
+                "description": "The account that signed in, for display and as the next sign-in's hint.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
               "method"
             ],
             "type": "object"
@@ -1185,7 +1221,8 @@
         "enum": [
           "off",
           "on",
-          "required"
+          "required",
+          "strict"
         ],
         "type": "string"
       },

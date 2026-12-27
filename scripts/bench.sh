@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Service throughput/latency and UI frame times on the podman databases.
+# Service throughput/latency and UI frame times on the test databases.
 # Numbers are recorded in docs/benchmarks.md.
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 cd "$ROOT"

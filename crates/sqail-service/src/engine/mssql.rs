@@ -32,7 +32,7 @@ use tiberius::{
 use tokio::net::TcpStream;
 use tokio_util::compat::{Compat, TokioAsyncWriteCompatExt};
 
-use super::entra::Entra;
+use super::entra::{Entra, SaveRefreshToken};
 use super::split::{check_single_statement, single_query, split_go};
 use super::value::{bytes, float, float32, int, text};
 use super::{
@@ -47,10 +47,16 @@ pub struct MssqlDriver {
     config: Config,
     /// Microsoft Entra ID sign-in: a fresh or cached token per connection.
     entra: Option<Arc<Entra>>,
+    strict: bool,
 }
 
 impl MssqlDriver {
-    pub fn new(p: &MssqlParams, password: Option<&str>, read_only: bool) -> Result<Self> {
+    pub fn new(
+        p: &MssqlParams,
+        password: Option<&str>,
+        read_only: bool,
+        save_refresh_token: Option<SaveRefreshToken>,
+    ) -> Result<Self> {
         let mut config = Config::new();
         let target = Target::parse(p);
         config.host(&target.host);
@@ -66,8 +72,10 @@ impl MssqlDriver {
             MssqlEncrypt::Off => EncryptionLevel::Off,
             MssqlEncrypt::On => EncryptionLevel::On,
             MssqlEncrypt::Required => EncryptionLevel::Required,
+            MssqlEncrypt::Strict => EncryptionLevel::Strict,
         });
-        if p.trust_server_certificate {
+        // Strict always verifies the certificate, as in Microsoft's drivers.
+        if p.trust_server_certificate && p.encrypt != MssqlEncrypt::Strict {
             config.trust_cert();
         }
         config.readonly(read_only);
@@ -89,11 +97,17 @@ impl MssqlDriver {
             }
             // The token is set when a connection opens; see `open`.
             MssqlAuth::EntraPassword { .. }
+            | MssqlAuth::EntraInteractive { .. }
             | MssqlAuth::EntraServicePrincipal { .. }
             | MssqlAuth::EntraManagedIdentity { .. } => {}
         }
-        let entra = Entra::from_auth(&p.auth, password)?.map(Arc::new);
-        Ok(Self { config, entra })
+        let entra = Entra::from_auth(&p.auth, password)?
+            .map(|e| Arc::new(e.on_refresh_token(save_refresh_token)));
+        Ok(Self {
+            config,
+            entra,
+            strict: p.encrypt == MssqlEncrypt::Strict,
+        })
     }
 
     async fn open(&self) -> Result<Client> {
@@ -130,6 +144,14 @@ impl MssqlDriver {
                     config.host(host);
                     config.port(port);
                     redirected = true;
+                }
+                // A server without TDS 8.0 hangs up on the TLS handshake.
+                Err(e @ tiberius::error::Error::Io { .. }) if self.strict => {
+                    return Err(DbError::Connect(format!(
+                        "{} (Strict encryption needs Azure SQL, or SQL Server 2022 or later \
+                         with a TLS certificate configured)",
+                        ms_message(&e)
+                    )));
                 }
                 Err(e) => return Err(DbError::Connect(ms_message(&e))),
             }
@@ -831,7 +853,7 @@ fn tls_message(raw: &str) -> String {
     format!(
         "SQL Server's TLS certificate was rejected: {reason}. Give SQL Server a certificate \
          from a CA the service host trusts (and use the name it was issued for), or, for \
-         test servers, enable \"Trust server certificate\" in this profile."
+         test servers, use \"Required\" encryption with \"Trust server certificate\" in this profile."
     )
 }
 

@@ -61,3 +61,18 @@ I will add issues tagged with 'claude' for things you need to address and work o
 We will use release and a CI pipeline that will build the linux and windows versions.
 
 Start by reviewing the main code and make a list of improvements. Add these improvents to github as items on the issues list, I cna them tag them if I feel we need to work on them.
+
+
+I want you to do a full usability review of this application. Use the fable 5.2 model (currently set)
+Analyse the app and find bugs and issues. The goal is still to have a fully functioning SQL editor for postgres and ms sql server.
+Take special attention to speed, text editing, copy/paste, export of data, schema design, annd AI integration.
+
+“you’re the conductor. you do the thinking: the plan, the architecture, the strategy.
+split the job into tasks. give each one to its own Opus 5.5 worker.
+nudge every worker until its task is done.
+while they work, sit idle. don’t do their work for them.
+when a worker reports back, check it, then give out the next task.
+handle anything that doesn’t need me. only stop when you need a decision from me.”
+
+
+when dragging a table to the tabbed bar, open a select statement for that table/view in a new tab

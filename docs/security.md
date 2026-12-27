@@ -8,7 +8,7 @@ it.
 
 | Asset | Where it lives |
 |---|---|
-| Database credentials | `service.db` (encrypted, AES-256-GCM); in memory while a pool is open. Entra client secrets and PostgreSQL client keys are stored the same way; Entra access tokens (Azure SQL, and Resource Manager for discovery) only in memory |
+| Database credentials | `service.db` (encrypted, AES-256-GCM); in memory while a pool is open. Entra client secrets, the refresh tokens of Entra browser sign-ins and PostgreSQL client keys are stored the same way; Entra access tokens (Azure SQL, and Resource Manager for discovery) only in memory |
 | Master key | `<data-dir>/master.key` (mode 0600) or `SQAIL_MASTER_KEY` |
 | API tokens | Client: OS credential store (fallback: `tokens.toml`, created with mode 0600 and written atomically, so it is never readable by others, not even briefly). Service: only a SHA-256 hash |
 | Query results | In transit (TLS); never logged; kept in UI memory only |
@@ -43,6 +43,7 @@ sqail ──TLS 1.3 + bearer token (+ optional client cert)──▶ sqail-servi
 | Stolen or guessed API token | 256-bit random tokens; only SHA-256 hashes stored; constant-time compare; revocation; per-token rate limit; `last_used_at` tracking | `token_lifecycle`, `scopes_and_revocation`, `rate_limit_applies_per_token` |
 | Unauthorised use of the service | Every route except `/v1/health` and the OpenAPI doc needs a token; scopes `read` < `query` < `admin`; `read` can only query read-only profiles | `scopes_and_revocation`, `read_scope_only_queries_read_only_profiles` |
 | Stronger client authentication | Optional mutual TLS (`tls.client_ca`), on top of tokens | `mutual_tls_requires_a_client_certificate` |
+| Theft or misuse of an Entra browser sign-in | sqail signs in with PKCE and a random `state` over a loopback redirect. The refresh token goes to the service only, is write-only there, and is dropped when a profile changes to another method, so it never reaches a database server | `signs_in_with_pkce_over_the_loopback_redirect`, `browser_sign_ins_never_become_passwords` |
 | Credential disclosure through the API | Passwords and PostgreSQL client keys are write-only: never returned; `has_password` and `has_ssl_client_key` only. Entra sign-in errors carry only Entra's own message | `passwords_are_write_only`, `pg_ssl_certs_are_stored_and_the_key_is_write_only`, `rejected_credentials_explain_without_leaking` |
 | Credential disclosure at rest | AES-256-GCM with a random nonce per value; tampering detected | `round_trip`, `tampering_is_detected`, `wrong_key_fails` |
 | Secrets or row values in logs | Authorization is a sensitive header; values are never logged; audit stores SQL text only (can be disabled) | `logs_contain_no_secrets_or_row_values` |

@@ -285,6 +285,16 @@ impl Store {
         )? == 1)
     }
 
+    /// Replace the (encrypted) secret `old` with `new`. Does nothing when the
+    /// profile has another secret by now. Not a change of the profile:
+    /// `updated_at` stays, and with it the pool.
+    pub fn connection_rotate_secret(&self, id: Uuid, old: &str, new: &str) -> Result<bool> {
+        Ok(self.db().execute(
+            "UPDATE connections SET secret = ?3 WHERE id = ?1 AND secret = ?2",
+            params![id.to_string(), old, new],
+        )? == 1)
+    }
+
     pub fn connection_delete(&self, id: Uuid) -> Result<bool> {
         Ok(self
             .db()
@@ -476,6 +486,15 @@ mod tests {
         assert!(got.info.has_password);
         assert!(!got.info.has_ssl_client_key);
         rec.name = "renamed";
+        let before = s.connection_get(id).unwrap().unwrap();
+        assert!(s.connection_rotate_secret(id, "v1:abc", "v1:new").unwrap());
+        assert!(
+            !s.connection_rotate_secret(id, "v1:abc", "v1:late").unwrap(),
+            "a secret changed meanwhile is kept"
+        );
+        let got = s.connection_get(id).unwrap().unwrap();
+        assert_eq!(got.secret.as_deref(), Some("v1:new"));
+        assert_eq!(got.info.updated_at, before.info.updated_at);
         rec.secret = None;
         rec.ssl_key = Some("v1:key");
         assert!(s.connection_update(id, &rec).unwrap());

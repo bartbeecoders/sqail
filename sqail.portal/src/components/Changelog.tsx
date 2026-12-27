@@ -1,45 +1,6 @@
 import type { ReactNode } from "react";
-import CHANGELOG from "../../../CHANGELOG.md?raw";
+import { RELEASES, UNRELEASED, type Entry } from "../lib/changelog";
 import { GITHUB_URL } from "../lib/constants";
-
-interface Section {
-  title: string;
-  items: string[];
-}
-
-interface Entry {
-  version: string;
-  date: string;
-  intro: string;
-  sections: Section[];
-}
-
-/** Released versions from the repository's CHANGELOG.md ("Unreleased" is skipped). */
-function parse(md: string): Entry[] {
-  const entries: Entry[] = [];
-  let entry: Entry | null = null;
-  let section: Section | null = null;
-  for (const line of md.split("\n")) {
-    const h2 = line.match(/^## (\S+)(?: — (.*))?$/);
-    if (h2) {
-      entry = /^\d/.test(h2[1]) ? { version: h2[1], date: h2[2] ?? "", intro: "", sections: [] } : null;
-      if (entry) entries.push(entry);
-      section = null;
-    } else if (!entry) {
-      continue;
-    } else if (line.startsWith("### ")) {
-      section = { title: line.slice(4).trim(), items: [] };
-      entry.sections.push(section);
-    } else if (line.startsWith("- ") && section) {
-      section.items.push(line.slice(2).trim());
-    } else if (/^\s+\S/.test(line) && section?.items.length) {
-      section.items[section.items.length - 1] += " " + line.trim();
-    } else if (line.trim() && !section) {
-      entry.intro += (entry.intro ? " " : "") + line.trim();
-    }
-  }
-  return entries;
-}
 
 /** `code`, **bold**, *italic*, [links](url) and #123; relative links point into the repository. */
 function inline(text: string): ReactNode[] {
@@ -81,8 +42,6 @@ function inline(text: string): ReactNode[] {
   out.push(text.slice(last));
   return out;
 }
-
-const RELEASES = parse(CHANGELOG);
 
 function Items({ items }: { items: string[] }) {
   return (
@@ -143,6 +102,20 @@ export default function Changelog() {
       <div className="mx-auto max-w-4xl px-6">
         <h2 className="mb-4 text-center text-3xl font-bold text-text-primary sm:text-4xl">Release notes</h2>
         <p className="mb-12 text-center text-text-muted">Everything that changed, release by release.</p>
+
+        {UNRELEASED && (
+          <div id="next" className="mb-6 rounded-xl border border-brand-yellow/40 bg-bg-section p-6 sm:p-8">
+            <h3 className="text-xl font-bold text-text-primary">Coming next</h3>
+            <p className="mt-1 text-sm text-text-muted">
+              Not released yet. Try it in the{" "}
+              <a href="#download" className="text-brand-cyan hover:underline">
+                nightly build
+              </a>
+              .
+            </p>
+            <Notes release={UNRELEASED} />
+          </div>
+        )}
 
         <div className="rounded-xl border border-border bg-bg-section p-6 sm:p-8">
           <div className="flex flex-wrap items-center gap-3">

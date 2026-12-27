@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Archive, Download, History, Info, Monitor, Terminal } from "lucide-react";
+import { Archive, Download, History, Info, Monitor, Moon, Terminal } from "lucide-react";
 import {
   LEGACY_URL,
   LEGACY_VERSION,
@@ -8,7 +8,8 @@ import {
   docUrl,
   getDownloadUrl,
 } from "../lib/constants";
-import { releaseFiles, useRelease } from "../lib/release";
+import { UNRELEASED } from "../lib/changelog";
+import { releaseFiles, useNightly, useRelease } from "../lib/release";
 
 interface CardProps {
   icon: ReactNode;
@@ -70,6 +71,48 @@ function FileLink({
       >
         sha256
       </a>
+    </div>
+  );
+}
+
+/** The latest build of main, for people who want to try what comes next. */
+function Nightly() {
+  const nightly = useNightly();
+  if (!nightly) return null;
+  const files = releaseFiles(nightly);
+  const links = [
+    { file: files.windowsZip, label: "Windows (.zip)" },
+    { file: files.linuxTar, label: "Linux (.tar.gz)" },
+  ];
+  return (
+    <div id="nightly" className="mt-8 rounded-xl border border-border bg-bg-primary p-6 text-left">
+      <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+        <Moon size={18} className="text-brand-yellow" />
+        <h3 className="text-lg font-semibold text-text-primary">Nightly build</h3>
+        <span className="text-xs text-text-dim">{nightly.version}</span>
+      </div>
+      <p className="mb-4 text-sm text-text-muted">
+        The next version, before its release. It passes the same automated tests, but has had less use.{" "}
+        {UNRELEASED && (
+          <a href="#next" className="text-brand-cyan hover:underline">
+            What's in it
+          </a>
+        )}
+      </p>
+      <div className="grid gap-3 sm:grid-cols-2">
+        {links.map(
+          ({ file, label }) =>
+            file && (
+              <FileLink
+                key={file}
+                file={`nightly/${file}`}
+                sha256={nightly.sha256?.[file]}
+                label={label}
+                description={`Built ${nightly.date}`}
+              />
+            ),
+        )}
+      </div>
     </div>
   );
 }
@@ -162,6 +205,8 @@ export default function Downloads() {
             How to verify a download
           </a>
         </p>
+
+        <Nightly />
 
         {platform === "macos" && (
           <div className="mt-8 rounded-xl border border-brand-yellow/40 bg-brand-yellow/5 p-5 text-left">

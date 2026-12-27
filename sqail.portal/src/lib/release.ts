@@ -28,25 +28,48 @@ export function releaseFiles(release: Release | null): ReleaseFiles {
   };
 }
 
-let cached: Promise<Release | null> | null = null;
+const CURRENT = "/releases/current.json";
+/** Written by the nightly workflow, next to that build's files. */
+const NIGHTLY = "/releases/nightly/nightly.json";
 
-function load(): Promise<Release | null> {
-  cached ??= fetch("/releases/current.json", { cache: "no-cache" })
-    .then((r) => (r.ok ? (r.json() as Promise<Release>) : null))
-    .then((r) => (r && typeof r.version === "string" && Array.isArray(r.files) ? r : null))
-    .catch(() => null);
-  return cached;
+const cached = new Map<string, Promise<Release | null>>();
+
+function load(url: string): Promise<Release | null> {
+  let release = cached.get(url);
+  if (!release) {
+    release = fetch(url, { cache: "no-cache" })
+      .then((r) => (r.ok ? (r.json() as Promise<Release>) : null))
+      .then((r) => (r && typeof r.version === "string" && Array.isArray(r.files) ? r : null))
+      .catch(() => null);
+    cached.set(url, release);
+  }
+  return release;
 }
 
-/** `undefined` while loading, `null` when no release is published. */
-export function useRelease(): Release | null | undefined {
+function useReleaseFrom(url: string): Release | null | undefined {
   const [release, setRelease] = useState<Release | null | undefined>(undefined);
   useEffect(() => {
     let live = true;
-    load().then((r) => live && setRelease(r));
+    load(url).then((r) => live && setRelease(r));
     return () => {
       live = false;
     };
-  }, []);
+  }, [url]);
   return release;
+}
+
+/** `undefined` while loading, `null` when no release is published. */
+export const useRelease = () => useReleaseFrom(CURRENT);
+
+/** The latest nightly build, unless a release came after it. */
+export function useNightly(): Release | null | undefined {
+  const release = useRelease();
+  const nightly = useReleaseFrom(NIGHTLY);
+  // Dates are ISO days. On the day of a release, only a nightly named after it is newer.
+  const outdated =
+    nightly &&
+    release &&
+    (nightly.date < release.date ||
+      (nightly.date === release.date && !nightly.version.startsWith(`${release.version}-`)));
+  return outdated ? null : nightly;
 }

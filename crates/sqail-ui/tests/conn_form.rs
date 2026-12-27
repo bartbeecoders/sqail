@@ -81,7 +81,8 @@ fn database_list_fills_the_database_field() {
     });
 
     h.get_by_label("+ Connection").click();
-    h.step();
+    // The dialog takes a few frames to show up.
+    h.run_steps(4);
     // PostgreSQL on 127.0.0.1 is the form's default.
     fill(&mut h, "Port", "55432");
     fill(&mut h, "User", "sqail");

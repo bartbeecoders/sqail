@@ -5,10 +5,13 @@ All notable changes to sqail and sqail-service. Versions follow
 `v<version>`. Version 1.0.0 was released as sqail2 (tag `sqail2-v1.0.0`);
 the Tauri app that came before it (0.x) lives in `sqail-legacy/`.
 
-## Unreleased
+## 1.5.1 — 2026-12-27
 
 ### sqail
 
+- **Drag a table or view onto the tab bar** to open a `SELECT` of its columns
+  in a new tab, on that table's connection. Procedures and functions open
+  their call.
 - **Foreign keys, checks and comments in the table designer.** New pages add,
   change, rename and drop foreign keys and `CHECK` constraints, and tables and
   columns can have comments on PostgreSQL and SQL Server (#175).

@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use crate::commands::Command;
 use crate::dialogs::{ConnForm, Dialog, WelcomeForm};
-use crate::editor::{EditorAction, Tab};
+use crate::editor::{EditorAction, SqlDrop, Tab};
 use crate::local_service::{self, Provisioned};
 use crate::results::Run;
 use crate::schema::{SchemaMsg, SchemaTree};
@@ -32,6 +32,8 @@ enum TabEvent {
     Pin(usize, bool),
     New,
     ToggleRow,
+    /// A schema object from the sidebar was dropped on the strip.
+    Drop(std::sync::Arc<SqlDrop>),
 }
 
 /// Width of a collapsed side panel.
@@ -2324,19 +2326,39 @@ impl SqailApp {
     fn tab_strip(&mut self, ui: &mut egui::Ui) {
         let mut events = Vec::new();
         let pinned = self.tabs.iter().filter(|t| t.pinned).count();
-        if self.settings.pinned_tabs_row && pinned > 0 {
-            // A bar of its own: tinted background, a line below it.
-            egui::Frame::new()
-                .fill(ui.visuals().faint_bg_color)
-                .inner_margin(egui::Margin::symmetric(4, 3))
-                .corner_radius(4)
-                .show(ui, |ui| {
-                    self.tab_row(ui, "pinned_strip", 0..pinned, false, &mut events);
-                });
-            ui.separator();
-            self.tab_row(ui, "tab_strip", pinned..self.tabs.len(), true, &mut events);
-        } else {
-            self.tab_row(ui, "tab_strip", 0..self.tabs.len(), true, &mut events);
+        let strip = ui
+            .scope(|ui| {
+                if self.settings.pinned_tabs_row && pinned > 0 {
+                    // A bar of its own: tinted background, a line below it.
+                    egui::Frame::new()
+                        .fill(ui.visuals().faint_bg_color)
+                        .inner_margin(egui::Margin::symmetric(4, 3))
+                        .corner_radius(4)
+                        .show(ui, |ui| {
+                            self.tab_row(ui, "pinned_strip", 0..pinned, false, &mut events);
+                        });
+                    ui.separator();
+                    self.tab_row(ui, "tab_strip", pinned..self.tabs.len(), true, &mut events);
+                } else {
+                    self.tab_row(ui, "tab_strip", 0..self.tabs.len(), true, &mut events);
+                }
+            })
+            .response;
+        // A table (or other object) dragged from the sidebar opens in a tab
+        // of its own.
+        if strip.dnd_hover_payload::<SqlDrop>().is_some() {
+            let accent = theme::accent(ui.visuals().dark_mode);
+            ui.painter().rect(
+                strip.rect,
+                4.0,
+                accent.gamma_multiply(0.15),
+                egui::Stroke::new(1.5, accent),
+                egui::StrokeKind::Inside,
+            );
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Copy);
+        }
+        if let Some(d) = strip.dnd_release_payload::<SqlDrop>() {
+            events.push(TabEvent::Drop(d));
         }
         for e in events {
             match e {
@@ -2359,8 +2381,27 @@ impl SqailApp {
                     self.settings.pinned_tabs_row = !self.settings.pinned_tabs_row;
                     self.settings.save();
                 }
+                TabEvent::Drop(d) => self.open_dropped(&d),
             }
         }
+    }
+
+    /// Open the statement for a dropped schema object in a new tab, without
+    /// running it: what dropping it on a blank editor line inserts.
+    fn open_dropped(&mut self, d: &SqlDrop) {
+        use crate::sql::complete::Catalog;
+        use crate::sql::drop::{ObjectKind, Spot, text_for};
+        let item = &d.item;
+        let columns = matches!(item.kind, ObjectKind::Table | ObjectKind::View)
+            .then(|| crate::schema::TreeCatalog::new(&self.schema, d.connection))
+            .and_then(|c| c.columns(&item.schema, &item.name))
+            .map(|cols| cols.into_iter().map(|c| c.name).collect::<Vec<_>>());
+        let style = crate::sql::format::Style {
+            uppercase: self.settings.format_uppercase,
+            indent: self.settings.format_indent,
+        };
+        let text = text_for(item, Spot::Line, columns.as_deref(), &style);
+        self.open_text_tab(d.connection, item.name.clone(), text);
     }
 
     /// One row of tabs (`range` of `self.tabs`), scrolling sideways.

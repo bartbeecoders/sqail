@@ -706,3 +706,72 @@ fn clicked_row_is_selected() {
     h.run_steps(4);
     assert!(!selected(&h, "⊞ s2_table_4"));
 }
+
+/// Dropping a table on the tab bar opens its SELECT in a new tab, on the
+/// table's connection, and leaves the tab that was open alone. Letting go
+/// elsewhere opens nothing.
+#[test]
+fn table_dropped_on_the_tab_bar_opens_a_select() {
+    let e = env();
+    let mut h = app();
+    catalog(&mut h, 20, 0);
+    let column = |name: &str, ordinal| ColumnInfo {
+        name: name.into(),
+        ordinal,
+        data_type: "int".into(),
+        nullable: true,
+        default: None,
+        primary_key: false,
+        identity: None,
+        generated: None,
+        comment: None,
+    };
+    put(
+        &mut h,
+        SchemaKey::Columns("big".into(), "t_00003".into()),
+        SchemaData::Columns(vec![column("id", 1), column("Status", 2)]),
+    );
+    // The open tab is on another connection.
+    h.state_mut().tabs[0].connection = Some(e.small);
+    h.state_mut().tabs[0].text = "SELECT 1;".into();
+    h.run_steps(2);
+    h.get_by_label("big").click();
+    h.run_steps(4);
+
+    let drag = |h: &mut Harness<'_, SqailApp>, to: egui::Pos2| {
+        let from = h.get_by_label("⊞ t_00003").rect().center();
+        h.hover_at(from);
+        h.step();
+        h.drag_at(from);
+        h.step();
+        for i in 1..=6 {
+            h.hover_at(from + (to - from) * (i as f32 / 6.0));
+            h.step();
+        }
+        h.drop_at(to);
+        h.run_steps(4);
+    };
+    let plus = h.get_by_label("+").rect();
+
+    // On the status bar: nothing.
+    drag(&mut h, egui::pos2(900.0, 795.0));
+    assert_eq!(h.state().tabs.len(), 1);
+
+    // On the empty part of the strip, then on a tab in it.
+    let on_tab = h.get_by_label("Query 1 •").rect().center();
+    for (n, to) in [(2, plus.center() + egui::vec2(200.0, 0.0)), (3, on_tab)] {
+        drag(&mut h, to);
+        let app = h.state();
+        assert_eq!(app.tabs.len(), n);
+        assert_eq!(app.active, n - 1);
+        let tab = &app.tabs[n - 1];
+        assert_eq!(tab.title, "t_00003");
+        assert_eq!(tab.connection, Some(BIG.parse().unwrap()));
+        assert_eq!(
+            tab.text,
+            "SELECT\n  id,\n  \"Status\"\nFROM\n  big.t_00003;"
+        );
+        assert!(tab.run.is_none(), "not run");
+        assert_eq!(app.tabs[0].text, "SELECT 1;");
+    }
+}

@@ -472,7 +472,9 @@ remember their state.
   blank line (or below the text) a table or view becomes a formatted
   `SELECT` of all its columns. A procedure becomes `EXEC name` on SQL
   Server or `CALL name()` on Postgres, and a function becomes
-  `SELECT name();`. A function that returns a table (a SQL Server
+  `SELECT name();`. Drop it on the tab bar instead to open that statement in
+  a new tab on the object's own connection, without running it. A function
+  that returns a table (a SQL Server
   table-valued function, a PostgreSQL set-returning function) is marked
   *table* in the tree and becomes `SELECT * FROM name();`. Names that need it are quoted, here and wherever sqail
   writes SQL for you (completion, the table designer): mixed case, special

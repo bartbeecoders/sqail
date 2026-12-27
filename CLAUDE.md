@@ -16,7 +16,7 @@ Rust workspace (edition 2024, rust-version 1.95). Every script has a `.ps1` twin
 
 ```bash
 scripts/check.sh          # fmt --check + clippy -D warnings + tests (+ cargo-deny/audit if installed)  ← run before pushing
-scripts/check.sh --it     # also start the podman DBs and run the #[ignore]d integration tests (SQAIL_IT=1)
+scripts/check.sh --it     # also start the test DBs (Kiri, else podman) and run the #[ignore]d integration tests (SQAIL_IT=1)
 scripts/db.sh up|down|reset|status|psql|sqlcmd   # test DBs: sqail-postgres :55432, sqail-mssql :51433, SQLite in dev/data/
 scripts/dev.sh            # DBs + service + UI
 scripts/service.sh        # run sqail-service on https://127.0.0.1:7443 (data in .sqail/service)

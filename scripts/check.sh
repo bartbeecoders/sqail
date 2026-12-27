@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The gate every plan step must pass: format, lint, build, unit tests.
-# Add --it to also run integration tests against the podman databases.
+# Add --it to also run integration tests against the test databases.
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 cd "$ROOT"
 info "cargo fmt";    cargo fmt --all -- --check

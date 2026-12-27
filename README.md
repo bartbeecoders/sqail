@@ -305,7 +305,7 @@ The same form is used in sqail (**+ Add**) and on the admin page
 | | Port / Instance | `1433` for a default instance. For a named instance, the instance name (needs the SQL Server Browser service, UDP 1434). |
 | | Database | e.g. `Sales`; empty means the login's default database |
 | | Authentication | *SQL login* (user + password), *Windows (integrated)*, as the account the service runs as, or *Microsoft Entra* for Azure SQL (see the [user guide](docs/user-guide.md#azure-sql-database)) |
-| | Encryption | *Required* (default). For test servers with a self-signed certificate, tick **Trust server certificate**. |
+| | Encryption | *Required* (default), or *Strict* (TDS 8.0) for Azure SQL and SQL Server 2022+. For test servers with a self-signed certificate, tick **Trust server certificate**. |
 | **PostgreSQL** | Host / Port | e.g. `pg01.corp.local`, `5432` |
 | | Database, User, Password | e.g. `sales`, `sqail_reader` |
 | | SSL mode | `prefer` (default) works like libpq. Use `verify-full` when the server has a proper certificate. |
@@ -361,8 +361,10 @@ Everything else is in the [user guide](docs/user-guide.md).
 
 ## Development
 
-Prerequisites: Rust (rustup, 1.95+), podman, curl. On Windows you also need
-the MSVC build tools and Podman Desktop
+Prerequisites: Rust (rustup, 1.95+), [Kiri](https://runkiri.com) or podman,
+curl. The Linux scripts run the test databases in Kiri when it is installed,
+else in podman; `SQAIL_CONTAINER_ENGINE=podman` forces one. On Windows you also
+need the MSVC build tools and Podman Desktop
 (`podman machine init; podman machine start`).
 
 ```bash

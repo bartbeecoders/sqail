@@ -74,6 +74,12 @@ pub enum Msg {
         kind: crate::dialogs::PgCertKind,
         result: Option<Result<(String, String), String>>,
     },
+    /// The browser sign-in of the connection form with this nonce ended.
+    EntraSignedIn {
+        form: u64,
+        client_id: String,
+        result: Result<sqail_client::entra::SignedIn, String>,
+    },
     ConnDatabases(String, Result<Vec<String>, String>),
     ConnSaved(Result<Connection, String>),
     ConnDeleted(Result<Uuid, String>),
@@ -1081,6 +1087,17 @@ impl SqailApp {
                     && f.nonce == form
                 {
                     f.on_tested(result);
+                }
+            }
+            Msg::EntraSignedIn {
+                form,
+                client_id,
+                result,
+            } => {
+                if let Dialog::Connection(f) = &mut self.dialog
+                    && f.nonce == form
+                {
+                    f.on_signed_in(client_id, result);
                 }
             }
             Msg::ConnCertPicked {

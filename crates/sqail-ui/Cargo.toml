@@ -18,7 +18,8 @@ path = "src/main.rs"
 sqail-client.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-eframe = { version = "0.37", default-features = false, features = ["wgpu", "wayland", "x11", "default_fonts", "persistence"] }
+# clipboard: without it, copy and paste stay inside sqail. links: `open_url`.
+eframe = { version = "0.37", default-features = false, features = ["wgpu", "wayland", "x11", "clipboard", "links", "default_fonts", "persistence"] }
 # monochrome_emoji_fonts: most of our icons (`theme::ICONS`) come from them.
 egui = { version = "0.37", features = ["monochrome_emoji_fonts"] }
 egui_extras = "0.37"
@@ -27,7 +28,7 @@ futures = "0.3"
 uuid = { version = "1", features = ["v4", "serde"] }
 directories = "6"
 toml = "1"
-keyring = "4"
+keyring-core = "1"
 rfd = "0.17"
 anyhow = "1"
 tracing = "0.1"
@@ -35,6 +36,14 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 csv = "1.4"
 rust_xlsxwriter = { version = "0.102", features = ["constant_memory"] }
 sqlformat = "0.5"
+
+# The credential stores, without the `keyring` wrapper: its 4.x is tied to a
+# zbus with RUSTSEC-2026-0724.
+[target.'cfg(windows)'.dependencies]
+windows-native-keyring-store = "1"
+
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+zbus-secret-service-keyring-store = { version = "2", features = ["crypto-rust"] }
 
 [lints]
 workspace = true

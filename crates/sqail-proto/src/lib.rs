@@ -298,7 +298,8 @@ pub enum MssqlAuth {
     /// Windows integrated auth (only when the service runs on Windows).
     Integrated,
     /// Microsoft Entra ID user and password (Azure SQL); the password goes in
-    /// [`ConnectionInput::password`]. Accounts that require MFA cannot use it.
+    /// [`ConnectionInput::password`]. Accounts that require MFA cannot use it;
+    /// see `entra_interactive`.
     EntraPassword {
         /// `user@contoso.com`.
         user: String,
@@ -306,6 +307,21 @@ pub enum MssqlAuth {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         tenant: Option<String>,
         /// Public client app that signs in; Microsoft's SqlClient app when omitted.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        client_id: Option<String>,
+    },
+    /// Microsoft Entra ID sign-in in a browser, with MFA (Azure SQL). The
+    /// client signs in with [`ENTRA_SQL_SCOPE`] and puts the refresh token in
+    /// [`ConnectionInput::password`]; the service gets access tokens with it.
+    EntraInteractive {
+        /// The account that signed in, for display and as the next sign-in's hint.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        user: Option<String>,
+        /// Tenant ID or domain; `organizations` when omitted.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tenant: Option<String>,
+        /// Public client app the refresh token was issued to; Microsoft's
+        /// SqlClient app when omitted.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         client_id: Option<String>,
     },
@@ -326,15 +342,21 @@ pub enum MssqlAuth {
 }
 
 impl MssqlAuth {
-    /// Whether this is a Microsoft Entra ID method, which can also list the
-    /// databases in Azure subscriptions.
-    pub fn is_entra(&self) -> bool {
+    /// Whether this identity can also list the databases in Azure
+    /// subscriptions. A browser sign-in is for Azure SQL only.
+    pub fn can_discover_azure(&self) -> bool {
         matches!(
             self,
             MssqlAuth::EntraPassword { .. }
                 | MssqlAuth::EntraServicePrincipal { .. }
                 | MssqlAuth::EntraManagedIdentity { .. }
         )
+    }
+
+    /// Whether the stored secret is a refresh token from a browser sign-in
+    /// rather than something the user typed.
+    pub fn is_interactive(&self) -> bool {
+        matches!(self, MssqlAuth::EntraInteractive { .. })
     }
 
     /// Whether this method takes a secret in [`ConnectionInput::password`].
@@ -344,6 +366,22 @@ impl MssqlAuth {
             MssqlAuth::Integrated | MssqlAuth::EntraManagedIdentity { .. }
         )
     }
+}
+
+/// Microsoft.Data.SqlClient's public client app, which SSMS and ADO.NET use
+/// for Entra password and browser sign-in.
+pub const ENTRA_SQL_APP: &str = "2fd908ad-0664-4344-b9be-cd3e8b574c38";
+/// Token scope for signing in to Azure SQL.
+pub const ENTRA_SQL_SCOPE: &str = "https://database.windows.net/.default";
+/// Where Microsoft Entra ID issues tokens.
+pub const ENTRA_AUTHORITY: &str = "https://login.microsoftonline.com";
+
+/// Whether `t` looks like a tenant ID or domain. It becomes part of a URL's
+/// path, so nothing else may get through.
+pub fn valid_entra_tenant(t: &str) -> bool {
+    !t.is_empty()
+        && t.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -357,6 +395,10 @@ pub enum MssqlEncrypt {
     /// Always encrypt; fail otherwise.
     #[default]
     Required,
+    /// TDS 8.0: TLS before anything else is sent, and the server certificate
+    /// is always verified (`trust_server_certificate` is ignored). SQL Server
+    /// 2022 and later, and Azure SQL.
+    Strict,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1109,6 +1151,13 @@ mod tests {
         let mi: MssqlAuth = serde_json::from_str(r#"{"method":"entra_managed_identity"}"#).unwrap();
         assert_eq!(mi, MssqlAuth::EntraManagedIdentity { client_id: None });
         assert!(!mi.uses_password());
+        let mfa: MssqlAuth = serde_json::from_str(r#"{"method":"entra_interactive"}"#).unwrap();
+        assert!(mfa.is_interactive() && mfa.uses_password() && !mfa.can_discover_azure());
+        assert_eq!(
+            serde_json::to_string(&MssqlEncrypt::Strict).unwrap(),
+            r#""strict""#
+        );
+
         let pw = MssqlAuth::EntraPassword {
             user: "ann@contoso.com".into(),
             tenant: None,

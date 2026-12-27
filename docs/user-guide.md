@@ -100,7 +100,7 @@ exists only in your own sqail, until you move a connection into it.
 | Engine | Notes |
 |---|---|
 | PostgreSQL | *SSL mode* works like libpq's: `prefer` by default. CA and client certificates are described in [PostgreSQL TLS](#postgresql-tls). |
-| SQL Server | SQL login, Windows integrated auth (integrated only works when the service runs on Windows), or Microsoft Entra ID for Azure SQL (see [below](#azure-sql-database)). `Encrypt = Required` is the default; tick *Trust server certificate* only for test servers. Named instances are found through SQL Browser; the host field also accepts `SERVER\INSTANCE` and `SERVER,PORT`. Step-by-step: [windows-setup.md](windows-setup.md). |
+| SQL Server | SQL login, Windows integrated auth (integrated only works when the service runs on Windows), or Microsoft Entra ID for Azure SQL (see [below](#azure-sql-database)). `Encrypt = Required` is the default; tick *Trust server certificate* only for test servers. `Strict` (TDS 8.0) is for Azure SQL and SQL Server 2022 or later with a trusted certificate: TLS starts before anything else is sent and the certificate is always checked. Named instances are found through SQL Browser; the host field also accepts `SERVER\INSTANCE` and `SERVER,PORT`. Step-by-step: [windows-setup.md](windows-setup.md). |
 | SQLite | The path is a file on the **service's** machine and must be inside one of the service's `sqlite.allowed_dirs` (and not in the service's own data folder). `ATTACH` and `VACUUM INTO` follow the same rule, and read-only profiles can't use them on files at all. |
 
 Give production profiles a colour and an environment tag. Both show in the
@@ -148,26 +148,51 @@ not paths on your machine.
 
 Choose **SQL Server**, enter the server name from the Azure portal
 (`myserver.database.windows.net`, port 1433) and the database, and keep
-*Encryption* on `Required`. sqail follows Azure's gateway redirect by itself.
+*Encryption* on `Required`, or choose `Strict`. sqail follows Azure's gateway redirect by itself.
 *Authentication* is one of:
 
 | Method | Fields | Use it for |
 |---|---|---|
 | SQL login | User, Password | A SQL login created in the database or on the server. |
-| Microsoft Entra password | User (`ann@contoso.com`), Password, Tenant (optional) | Your own Entra account. It doesn't work for accounts that require MFA; Microsoft is also retiring this sign-in flow. |
+| Microsoft Entra MFA (browser) | Tenant and Client ID (both optional) | Your own Entra account, with MFA. See [below](#signing-in-with-mfa). |
+| Microsoft Entra password | User (`ann@contoso.com`), Password, Tenant (optional) | An Entra account without MFA. It doesn't work for accounts that require MFA; Microsoft is also retiring this sign-in flow. |
 | Microsoft Entra service principal | Tenant, Client ID, Client secret | An app registration. Best for a shared service. |
 | Microsoft Entra managed identity | Client ID (only for a user-assigned identity) | sqail-service running on Azure (VM, App Service, Container Apps, AKS with node identity). No secret is stored. |
 
-Entra sign-in happens on the **service** host, which needs HTTPS access to
+Except for the browser part of MFA, Entra sign-in happens on the **service** host, which needs HTTPS access to
 `login.microsoftonline.com` (or the Azure metadata endpoint for managed
 identity). The account, app or identity must exist as a user in the
 database, e.g. `CREATE USER [my-app] FROM EXTERNAL PROVIDER;` run by the
 server's Entra admin. The service caches tokens and fetches a new one before
 it expires.
 
+#### Signing in with MFA
+
+1. Choose **Microsoft Entra MFA (browser)** and click **Sign in with
+   Microsoft…**. Your browser opens Microsoft's sign-in page. If it doesn't,
+   **Copy link** gives you the address; open it on the same computer.
+2. Sign in and approve the MFA request. The form then shows *Signed in as …*.
+3. **Test** or **Save** as usual.
+
+You stay signed in as long as the connection is used at least once in about 90
+days. When Microsoft wants you to sign in again (after a password change, or
+because of your organisation's policy), the error says so: edit the connection
+and click **Sign in again…**.
+
+* The service stores the sign-in like a password: encrypted, and never sent
+  back. **Everyone who may use the connection works as your account**, so on a
+  shared service prefer a service principal.
+* Fill in *Tenant* when you are a guest in the directory the server is in.
+* sqail signs in as Microsoft's own SQL client app, as SSMS does. If your
+  organisation blocks it, enter your own app registration's *Client ID*. It
+  needs the redirect URI `http://localhost` (type *Mobile and desktop
+  applications*) and the delegated permission *Azure SQL Database →
+  user_impersonation*.
+
 #### Discovering Azure databases
 
-Right-click a SQL Server connection that signs in with Microsoft Entra ID and
+Right-click a SQL Server connection that signs in with Microsoft Entra ID (any
+method but MFA, whose sign-in is for Azure SQL only) and
 choose **Discover Azure databases…**. The service uses that connection's
 identity to ask Azure Resource Manager for the Azure SQL databases, SQL
 Managed Instance databases and Azure Database for PostgreSQL (flexible

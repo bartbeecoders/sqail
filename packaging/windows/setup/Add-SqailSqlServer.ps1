@@ -40,8 +40,9 @@ param(
     [securestring] $Password,
     # Windows integrated authentication, as the account the service runs as.
     [switch] $WindowsAuth,
-    # Required (default): always TLS. On: TLS if the server offers it. Off: login only.
-    [ValidateSet('Required', 'On', 'Off')] [string] $Encrypt = 'Required',
+    # Required (default): always TLS. Strict: TDS 8.0 (SQL Server 2022+, Azure SQL).
+    # On: TLS if the server offers it. Off: login only.
+    [ValidateSet('Required', 'Strict', 'On', 'Off')] [string] $Encrypt = 'Required',
     # Accept the SQL Server's certificate without validation (test servers only).
     [switch] $TrustServerCertificate,
     [switch] $ReadOnly,

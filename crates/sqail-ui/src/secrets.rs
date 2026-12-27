@@ -63,6 +63,22 @@ fn keyring_disabled() -> bool {
         || std::env::var("SQAIL_TOKEN_STORE").is_ok_and(|v| v == "file")
 }
 
+/// An entry in the OS credential store, which is set up on first use.
+fn os_entry(service: &str, user: &str) -> keyring_core::Result<keyring_core::Entry> {
+    static READY: std::sync::LazyLock<keyring_core::Result<()>> = std::sync::LazyLock::new(|| {
+        #[cfg(windows)]
+        keyring_core::set_default_store(windows_native_keyring_store::Store::new()?);
+        #[cfg(all(unix, not(target_os = "macos")))]
+        keyring_core::set_default_store(zbus_secret_service_keyring_store::Store::new()?);
+        Ok(())
+    });
+    if let Err(e) = &*READY {
+        tracing::debug!(error = %e, "the OS credential store is not available");
+        return Err(keyring_core::Error::NoDefaultStore);
+    }
+    keyring_core::Entry::new(service, user)
+}
+
 pub fn save_token(url: &str, token: &str) -> anyhow::Result<Store> {
     save_token_in(&crate::settings::config_dir(), url, token)
 }
@@ -70,9 +86,9 @@ pub fn save_token(url: &str, token: &str) -> anyhow::Result<Store> {
 /// [`save_token`] with the fallback file in `dir`.
 pub fn save_token_in(dir: &Path, url: &str, token: &str) -> anyhow::Result<Store> {
     let keyring = if keyring_disabled() {
-        Err(keyring::Error::NoEntry)
+        Err(keyring_core::Error::NoEntry)
     } else {
-        keyring::Entry::new(SERVICE, url).and_then(|e| e.set_password(token))
+        os_entry(SERVICE, url).and_then(|e| e.set_password(token))
     };
     match keyring {
         Ok(()) => {
@@ -100,16 +116,16 @@ pub fn load_token(url: &str) -> Option<(String, Store)> {
 /// [`load_token`] with the fallback file in `dir`.
 pub fn load_token_in(dir: &Path, url: &str) -> Option<(String, Store)> {
     if !keyring_disabled()
-        && let Ok(t) = keyring::Entry::new(SERVICE, url).and_then(|e| e.get_password())
+        && let Ok(t) = os_entry(SERVICE, url).and_then(|e| e.get_password())
     {
         return Some((t, Store::Keyring));
     }
     if !keyring_disabled()
-        && let Ok(old) = keyring::Entry::new(SERVICE_SQAIL2, url)
+        && let Ok(old) = os_entry(SERVICE_SQAIL2, url)
         && let Ok(t) = old.get_password()
     {
         // Move it under the new name; keep the old entry if that fails.
-        if keyring::Entry::new(SERVICE, url)
+        if os_entry(SERVICE, url)
             .and_then(|e| e.set_password(&t))
             .is_ok()
         {
@@ -127,8 +143,8 @@ pub fn delete_token(url: &str) {
 /// [`delete_token`] with the fallback file in `dir`.
 pub fn delete_token_in(dir: &Path, url: &str) {
     if !keyring_disabled() {
-        let _ = keyring::Entry::new(SERVICE, url).and_then(|e| e.delete_credential());
-        let _ = keyring::Entry::new(SERVICE_SQAIL2, url).and_then(|e| e.delete_credential());
+        let _ = os_entry(SERVICE, url).and_then(|e| e.delete_credential());
+        let _ = os_entry(SERVICE_SQAIL2, url).and_then(|e| e.delete_credential());
     }
     let mut map = read_file(dir);
     if map.remove(url).is_some() {

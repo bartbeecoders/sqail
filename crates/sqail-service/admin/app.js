@@ -420,14 +420,18 @@ function editConnection(existing) {
     instance: h('input', { value: p.instance || '', placeholder: 'SQLEXPRESS' }),
     database: h('input', { value: p.database || '', list: 'conn-databases', autocomplete: 'off' }),
     listDbs: h('button', { type: 'button', onclick: () => listDatabases() }, 'List'),
-    auth: select(MSSQL_AUTH, (p.auth && p.auth.method) || 'sql'),
+    auth: select(
+      // Signing in needs the sqail app; the page only keeps such a connection as it is.
+      p.auth && p.auth.method === 'entra_interactive'
+        ? [...MSSQL_AUTH, ['entra_interactive', 'Microsoft Entra MFA (sign in with sqail)']] : MSSQL_AUTH,
+      (p.auth && p.auth.method) || 'sql'),
     tenant: h('input', { value: (p.auth && p.auth.tenant) || '', placeholder: 'contoso.onmicrosoft.com or tenant ID' }),
     clientId: h('input', { value: (p.auth && p.auth.client_id) || '', autocomplete: 'off' }),
     user: h('input', { value: p.user || (p.auth && p.auth.user) || '', autocomplete: 'off' }),
     password: h('input', { type: 'password', autocomplete: 'new-password',
       placeholder: existing && existing.has_password ? '(unchanged)' : '' }),
     clearPassword: h('input', { type: 'checkbox' }),
-    encrypt: select([['required', 'Required'], ['on', 'If the server supports it'], ['off', 'Login only']], p.encrypt || 'required'),
+    encrypt: select([['required', 'Required'], ['strict', 'Strict (TDS 8.0)'], ['on', 'If the server supports it'], ['off', 'Login only']], p.encrypt || 'required'),
     trust: h('input', { type: 'checkbox', checked: p.trust_server_certificate }),
     sslMode: select([
       ['disable', 'disable'], ['prefer', 'prefer'], ['require', 'require'],
@@ -462,7 +466,7 @@ function editConnection(existing) {
     password: field('Password', f.password),
     clear: check('Remove the stored password', f.clearPassword),
     encrypt: field('Encryption', f.encrypt),
-    trust: check('Trust the server certificate without checking it (test servers only)', f.trust),
+    trust: check('Trust the server certificate without checking it (test servers only; not with Strict)', f.trust),
     ssl: field('SSL mode', f.sslMode,
       'prefer tries TLS. require demands it. verify-ca checks the CA. verify-full also checks the host name.'),
     sslRoot: field('CA certificate', f.sslRoot, p.ssl_root_cert
@@ -493,7 +497,7 @@ function editConnection(existing) {
         entra_managed_identity: ['clientId'] }[a] || [];
       show.splice(show.indexOf('auth') + 1, 0, ...extra);
       if (!['sql', 'entra_password'].includes(a)) show.splice(show.indexOf('user'), 1);
-      if (!usesPassword()) show.splice(show.indexOf('password'), 1);
+      if (!usesPassword() || a === 'entra_interactive') show.splice(show.indexOf('password'), 1);
       f.tenant.required = a === 'entra_service_principal';
       f.clientId.required = a === 'entra_service_principal';
       f.clientId.placeholder = a === 'entra_managed_identity' ? 'optional: a user-assigned identity' : 'application ID';
@@ -531,6 +535,7 @@ function editConnection(existing) {
       if (p.auth && p.auth.method === method && p.auth.client_id) a.client_id = p.auth.client_id;
       return a;
     }
+    if (method === 'entra_interactive') return p.auth;
     if (method === 'entra_service_principal') return { method, tenant, client_id: clientId };
     if (method === 'entra_managed_identity') return clientId ? { method, client_id: clientId } : { method };
     return { method };

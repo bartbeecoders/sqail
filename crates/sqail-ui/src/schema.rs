@@ -1084,7 +1084,7 @@ fn connection_node(
             ui.close();
         }
         if let sqail_client::proto::ConnectionParams::Mssql(p) = &c.params
-            && p.auth.is_entra()
+            && p.auth.can_discover_azure()
             && ui
                 .button("Discover Azure databases…")
                 .on_hover_text("Add the databases in the Azure subscriptions this sign-in can read")

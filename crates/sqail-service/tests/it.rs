@@ -393,6 +393,100 @@ async fn azure_discovery_needs_an_entra_connection_and_admin() {
     assert_eq!(res.status(), 403);
 }
 
+/// The secret of a browser sign-in is a refresh token. It survives edits and
+/// duplicates that keep the method, and is dropped rather than sent to a
+/// database server (or a password to Entra) when the method changes.
+#[tokio::test]
+async fn browser_sign_ins_never_become_passwords() {
+    let h = harness().await;
+    let profile = |auth: Value| {
+        json!({"name": "azure", "params": {"engine": "mssql", "host": "x.database.windows.net",
+            "auth": auth, "encrypt": "strict"}})
+    };
+    let mfa = json!({"method": "entra_interactive", "user": "ann@contoso.com"});
+    let sql = json!({"method": "sql", "user": "sa"});
+    let mut input = profile(mfa.clone());
+    input["password"] = json!("REFRESH-TOKEN-SENTINEL");
+    let id = h.create_connection(input).await;
+    let has_secret = async |id: Uuid| {
+        let res = h.get(&format!("/v1/connections/{id}")).await;
+        let text = res.text().await.unwrap();
+        assert!(!text.contains("SENTINEL"), "{text}");
+        let c: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(c["params"]["encrypt"], "strict");
+        c["has_password"].as_bool().unwrap()
+    };
+    let put = async |id: Uuid, body: Value| {
+        let res = h
+            .http
+            .put(h.url(&format!("/v1/connections/{id}")))
+            .bearer_auth(&h.admin)
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), 200);
+    };
+    let copy = async |auth: &Value| -> Uuid {
+        let res = h
+            .post(
+                &format!("/v1/connections?secret_from={id}"),
+                &profile(auth.clone()),
+                &h.admin,
+            )
+            .await;
+        assert_eq!(res.status(), 201);
+        let c: Value = res.json().await.unwrap();
+        c["id"].as_str().unwrap().parse().unwrap()
+    };
+    assert!(has_secret(id).await);
+    assert!(has_secret(copy(&mfa).await).await);
+    assert!(!has_secret(copy(&sql).await).await);
+    put(id, profile(mfa.clone())).await;
+    assert!(has_secret(id).await, "an edit keeps the sign-in");
+    put(id, profile(sql.clone())).await;
+    assert!(!has_secret(id).await, "the token is no SQL password");
+
+    let mut with_password = profile(sql);
+    with_password["password"] = json!("PASSWORD-SENTINEL");
+    put(id, with_password).await;
+    put(id, profile(mfa)).await;
+    assert!(!has_secret(id).await, "the password is no sign-in");
+
+    // A sign-in for Azure SQL can't list subscriptions.
+    let res = h
+        .post(
+            &format!("/v1/connections/{id}/azure/discover"),
+            &json!({}),
+            &h.admin,
+        )
+        .await;
+    assert_eq!(res.status(), 400);
+}
+
+/// `strict` never falls back to the older handshake: the test server has no
+/// certificate configured, so it doesn't speak TDS 8.0, and the error says so.
+#[tokio::test]
+#[ignore = "needs podman test databases (scripts/db.sh up)"]
+async fn mssql_strict_does_not_fall_back() {
+    let h = harness().await;
+    let res = h
+        .post(
+            "/v1/connections/test",
+            &json!({"name": "strict", "password": "Sqail2_dev!Passw0rd",
+                "params": {"engine": "mssql", "host": "127.0.0.1", "port": 51433,
+                    "auth": {"method": "sql", "user": "sqail"}, "encrypt": "strict",
+                    "trust_server_certificate": true}}),
+            &h.admin,
+        )
+        .await;
+    assert_eq!(res.status(), 200);
+    let r: Value = res.json().await.unwrap();
+    assert_eq!(r["ok"], false, "{r}");
+    let error = r["error"].as_str().unwrap();
+    assert!(error.contains("Strict encryption needs"), "{error}");
+}
+
 const KEY_SENTINEL: &str = "SQAIL-KEY-SENTINEL-DO-NOT-LEAK";
 
 /// A line of the key that cannot also appear in the certificate.

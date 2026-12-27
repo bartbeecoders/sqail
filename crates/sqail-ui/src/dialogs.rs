@@ -205,15 +205,17 @@ fn welcome(ctx: &egui::Context, app: &mut SqailApp) {
 enum MsAuthChoice {
     Sql,
     Integrated,
+    EntraInteractive,
     EntraPassword,
     EntraServicePrincipal,
     EntraManagedIdentity,
 }
 
 impl MsAuthChoice {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::Sql,
         Self::Integrated,
+        Self::EntraInteractive,
         Self::EntraPassword,
         Self::EntraServicePrincipal,
         Self::EntraManagedIdentity,
@@ -223,6 +225,7 @@ impl MsAuthChoice {
         match self {
             Self::Sql => "SQL login",
             Self::Integrated => "Windows (integrated)",
+            Self::EntraInteractive => "Microsoft Entra MFA (browser)",
             Self::EntraPassword => "Microsoft Entra password",
             Self::EntraServicePrincipal => "Microsoft Entra service principal",
             Self::EntraManagedIdentity => "Microsoft Entra managed identity",
@@ -263,6 +266,22 @@ enum DbList {
     Failed(String),
 }
 
+/// A Microsoft Entra browser sign-in the form can use.
+struct EntraSession {
+    account: Option<String>,
+    /// The app the token was issued to; it is useless to another one.
+    client_id: String,
+    /// `None`: stored with the saved profile.
+    refresh_token: Option<String>,
+}
+
+/// A sign-in going on in the browser.
+struct EntraPending {
+    url: String,
+    /// Dropping it (Cancel, or closing the form) stops the sign-in.
+    _cancel: tokio::sync::oneshot::Sender<()>,
+}
+
 pub struct ConnForm {
     editing: Option<Uuid>,
     /// A duplicate of this saved profile: its password and client key are
@@ -293,6 +312,8 @@ pub struct ConnForm {
     ms_client_id: String,
     /// Entra password client-app override; API-only, kept when editing.
     ms_pw_client_id: Option<String>,
+    ms_session: Option<EntraSession>,
+    ms_pending: Option<EntraPending>,
     ms_instance: String,
     ms_encrypt: MssqlEncrypt,
     ms_trust: bool,
@@ -344,6 +365,8 @@ impl ConnForm {
             ms_tenant: String::new(),
             ms_client_id: String::new(),
             ms_pw_client_id: None,
+            ms_session: None,
+            ms_pending: None,
             ms_instance: String::new(),
             ms_encrypt: MssqlEncrypt::Required,
             ms_trust: false,
@@ -387,6 +410,10 @@ impl ConnForm {
                 &format!("{:?}", self.ms_auth),
                 &self.ms_tenant,
                 &self.ms_client_id,
+                self.ms_session
+                    .as_ref()
+                    .and_then(|s| s.refresh_token.as_ref())
+                    .unwrap_or(&String::new()),
                 &self.ms_instance,
                 &format!("{:?} {}", self.ms_encrypt, self.ms_trust),
                 &self.sqlite_path,
@@ -430,6 +457,22 @@ impl ConnForm {
                 match &p.auth {
                     MssqlAuth::Sql { user } => f.user = user.clone(),
                     MssqlAuth::Integrated => f.ms_auth = MsAuthChoice::Integrated,
+                    MssqlAuth::EntraInteractive {
+                        user,
+                        tenant,
+                        client_id,
+                    } => {
+                        f.ms_auth = MsAuthChoice::EntraInteractive;
+                        f.ms_tenant = tenant.clone().unwrap_or_default();
+                        f.ms_client_id = client_id.clone().unwrap_or_default();
+                        f.ms_session = c.has_password.then(|| EntraSession {
+                            account: user.clone(),
+                            client_id: f.ms_client_id.clone(),
+                            refresh_token: None,
+                        });
+                        // The stored secret is no password for another method.
+                        f.has_password = false;
+                    }
                     MssqlAuth::EntraPassword {
                         user,
                         tenant,
@@ -484,6 +527,76 @@ impl ConnForm {
         self.editing.or(self.copy_of)
     }
 
+    fn interactive(&self) -> bool {
+        self.engine == EngineChoice::Mssql && self.ms_auth == MsAuthChoice::EntraInteractive
+    }
+
+    /// The browser sign-in for the client ID in the form.
+    fn session(&self) -> Option<&EntraSession> {
+        self.ms_session
+            .as_ref()
+            .filter(|s| s.client_id.trim() == self.ms_client_id.trim())
+    }
+
+    /// Whether the saved profile holds a password or sign-in this form can use.
+    fn has_stored_secret(&self) -> bool {
+        if self.interactive() {
+            self.session().is_some_and(|s| s.refresh_token.is_none())
+        } else {
+            self.has_password
+        }
+    }
+
+    /// Start a browser sign-in; the caller opens its page and awaits it.
+    fn start_sign_in(
+        &mut self,
+    ) -> Option<(
+        sqail_client::entra::SignIn,
+        tokio::sync::oneshot::Receiver<()>,
+    )> {
+        let account = self.session().and_then(|s| s.account.clone());
+        match sqail_client::entra::SignIn::start(
+            Some(&self.ms_tenant),
+            Some(&self.ms_client_id),
+            account.as_deref(),
+        ) {
+            Ok(s) => {
+                let (tx, rx) = tokio::sync::oneshot::channel();
+                self.ms_pending = Some(EntraPending {
+                    url: s.url().to_string(),
+                    _cancel: tx,
+                });
+                self.error = None;
+                self.test = None;
+                Some((s, rx))
+            }
+            Err(e) => {
+                self.error = Some(e);
+                None
+            }
+        }
+    }
+
+    /// The sign-in for app `client_id` ended.
+    pub fn on_signed_in(
+        &mut self,
+        client_id: String,
+        r: Result<sqail_client::entra::SignedIn, String>,
+    ) {
+        self.ms_pending = None;
+        match r {
+            Ok(s) => {
+                self.error = None;
+                self.ms_session = Some(EntraSession {
+                    account: s.account,
+                    client_id,
+                    refresh_token: Some(s.refresh_token),
+                });
+            }
+            Err(e) => self.error = Some(format!("Microsoft Entra sign-in failed: {e}")),
+        }
+    }
+
     pub fn on_tested(&mut self, r: Result<TestResult, String>) {
         self.testing = false;
         self.test = Some(r);
@@ -534,6 +647,9 @@ impl ConnForm {
             check_pem("client certificate", &self.pg_client_cert, true)?;
             check_pem("client key", &self.pg_client_key, false)?;
         }
+        if self.interactive() && self.session().is_none() {
+            return Err("Sign in with Microsoft first".into());
+        }
         let params = match self.engine {
             EngineChoice::Postgres => ConnectionParams::Postgres(PostgresParams {
                 host: self.host.trim().into(),
@@ -554,6 +670,11 @@ impl ConnForm {
                         user: self.user.trim().into(),
                     },
                     MsAuthChoice::Integrated => MssqlAuth::Integrated,
+                    MsAuthChoice::EntraInteractive => MssqlAuth::EntraInteractive {
+                        user: self.session().and_then(|s| s.account.clone()),
+                        tenant: opt(&self.ms_tenant),
+                        client_id: opt(&self.ms_client_id),
+                    },
                     MsAuthChoice::EntraPassword => MssqlAuth::EntraPassword {
                         user: self.user.trim().into(),
                         tenant: opt(&self.ms_tenant),
@@ -568,7 +689,7 @@ impl ConnForm {
                     },
                 },
                 encrypt: self.ms_encrypt,
-                trust_server_certificate: self.ms_trust,
+                trust_server_certificate: self.ms_trust && self.ms_encrypt != MssqlEncrypt::Strict,
             }),
             EngineChoice::Sqlite => ConnectionParams::Sqlite(SqliteParams {
                 path: self.sqlite_path.trim().into(),
@@ -592,7 +713,9 @@ impl ConnForm {
             name,
             params,
             // Empty field while editing or duplicating = keep the stored password.
-            password: if self.password.is_empty() && self.secret_source().is_some() {
+            password: if self.interactive() {
+                self.session().and_then(|s| s.refresh_token.clone())
+            } else if self.password.is_empty() && self.secret_source().is_some() {
                 None
             } else {
                 Some(self.password.clone())
@@ -826,6 +949,48 @@ fn database_menu(ui: &mut egui::Ui, form: &mut ConnForm) -> bool {
     refresh
 }
 
+/// Sign-in state and button. Returns whether to start a sign-in.
+fn sign_in_row(ui: &mut egui::Ui, form: &mut ConnForm) -> bool {
+    let mut start = false;
+    ui.label("Account");
+    ui.horizontal(|ui| {
+        if let Some(p) = &form.ms_pending {
+            ui.spinner();
+            ui.label("Waiting for your browser…");
+            if ui
+                .button("Copy link")
+                .on_hover_text("If no browser opened: open this link on this computer")
+                .clicked()
+            {
+                ui.ctx().copy_text(p.url.clone());
+            }
+            if ui.button("Stop").clicked() {
+                form.ms_pending = None;
+            }
+        } else {
+            let button = match form.session() {
+                Some(s) => {
+                    ui.label(match &s.account {
+                        Some(a) => format!("Signed in as {a}"),
+                        None => "Signed in".into(),
+                    });
+                    "Sign in again…"
+                }
+                None => "Sign in with Microsoft…",
+            };
+            start = ui
+                .button(button)
+                .on_hover_text(
+                    "Opens your browser, where Microsoft asks for MFA if your account needs it. \
+                     Everyone who may use this connection works as this account.",
+                )
+                .clicked();
+        }
+    });
+    ui.end_row();
+    start
+}
+
 fn connection_form(ctx: &egui::Context, app: &mut SqailApp) {
     let Dialog::Connection(form) = &mut app.dialog else {
         return;
@@ -833,6 +998,7 @@ fn connection_form(ctx: &egui::Context, app: &mut SqailApp) {
     let mut close = false;
     let mut test = false;
     let mut want_dbs = false;
+    let mut sign_in = false;
     let mut save = false;
     let mut discard = false;
     let before = form.engine;
@@ -944,14 +1110,16 @@ fn connection_form(ctx: &egui::Context, app: &mut SqailApp) {
                                 .response
                                 .labelled_by(l.id)
                                 .on_hover_text(
-                                    "Azure SQL: a SQL login, or Microsoft Entra ID. Entra sign-in \
-                                     happens on the service host; managed identity only works when \
-                                     sqail-service runs on Azure.",
+                                    "Azure SQL: a SQL login, or Microsoft Entra ID. MFA signs you in \
+                                     with your browser; the other Entra methods sign in on the \
+                                     service host. Managed identity only works when sqail-service \
+                                     runs on Azure.",
                                 );
                                     ui.end_row();
                                     let tenant = match form.ms_auth {
                                         MsAuthChoice::EntraServicePrincipal => Some("required"),
-                                        MsAuthChoice::EntraPassword => {
+                                        MsAuthChoice::EntraInteractive
+                                        | MsAuthChoice::EntraPassword => {
                                             Some("optional, e.g. contoso.com")
                                         }
                                         _ => None,
@@ -971,6 +1139,9 @@ fn connection_form(ctx: &egui::Context, app: &mut SqailApp) {
                                         MsAuthChoice::EntraServicePrincipal => {
                                             Some("application ID")
                                         }
+                                        MsAuthChoice::EntraInteractive => {
+                                            Some("optional: your own app registration")
+                                        }
                                         MsAuthChoice::EntraManagedIdentity => {
                                             Some("optional: a user-assigned identity")
                                         }
@@ -986,6 +1157,9 @@ fn connection_form(ctx: &egui::Context, app: &mut SqailApp) {
                                         .labelled_by(l.id);
                                         ui.end_row();
                                     }
+                                }
+                                if form.interactive() {
+                                    sign_in = sign_in_row(ui, form);
                                 }
                                 let ms =
                                     (form.engine == EngineChoice::Mssql).then_some(form.ms_auth);
@@ -1058,6 +1232,7 @@ fn connection_form(ctx: &egui::Context, app: &mut SqailApp) {
                                             .selected_text(format!("{:?}", form.ms_encrypt))
                                             .show_ui(ui, |ui| {
                                                 for m in [
+                                                    MssqlEncrypt::Strict,
                                                     MssqlEncrypt::Required,
                                                     MssqlEncrypt::On,
                                                     MssqlEncrypt::Off,
@@ -1068,8 +1243,30 @@ fn connection_form(ctx: &egui::Context, app: &mut SqailApp) {
                                                         format!("{m:?}"),
                                                     );
                                                 }
-                                            });
-                                        ui.checkbox(&mut form.ms_trust, "Trust server certificate");
+                                            })
+                                            .response
+                                            .on_hover_text(
+                                                "Strict: TDS 8.0, for Azure SQL and SQL Server 2022 or \
+                                                 later. TLS from the first byte, and the server \
+                                                 certificate is always checked. Required: always TLS.",
+                                            );
+                                        let strict = form.ms_encrypt == MssqlEncrypt::Strict;
+                                        let mut trust = form.ms_trust && !strict;
+                                        if ui
+                                            .add_enabled(
+                                                !strict,
+                                                egui::Checkbox::new(
+                                                    &mut trust,
+                                                    "Trust server certificate",
+                                                ),
+                                            )
+                                            .on_disabled_hover_text(
+                                                "Strict always checks the certificate",
+                                            )
+                                            .changed()
+                                        {
+                                            form.ms_trust = trust;
+                                        }
                                     });
                                     ui.end_row();
                                 }
@@ -1223,6 +1420,24 @@ fn connection_form(ctx: &egui::Context, app: &mut SqailApp) {
         };
         form.test = None;
     }
+    if !form.interactive() {
+        form.ms_pending = None;
+    }
+    if sign_in && let Some((pending, cancelled)) = form.start_sign_in() {
+        ctx.open_url(egui::OpenUrl::new_tab(pending.url()));
+        let nonce = form.nonce;
+        let client_id = form.ms_client_id.trim().to_string();
+        app.worker.spawn(|sink| async move {
+            tokio::select! {
+                result = pending.finish() => sink.send(Msg::EntraSignedIn {
+                    form: nonce,
+                    client_id,
+                    result,
+                }),
+                _ = cancelled => {}
+            }
+        });
+    }
 
     let Some(client) = app.service.client.clone() else {
         return;
@@ -1235,7 +1450,7 @@ fn connection_form(ctx: &egui::Context, app: &mut SqailApp) {
                 // Editing without retyping the password: use the stored one.
                 let secret_from = form
                     .secret_source()
-                    .filter(|_| input.password.is_none() && form.has_password);
+                    .filter(|_| input.password.is_none() && form.has_stored_secret());
                 let client = client.clone();
                 app.worker.run(async move {
                     let r = client.databases_unsaved(&input, secret_from).await;
@@ -1257,7 +1472,7 @@ fn connection_form(ctx: &egui::Context, app: &mut SqailApp) {
                 form.error = None;
                 // Omitted password or client key: the service still has them.
                 let secret_from = form.secret_source().filter(|_| {
-                    (input.password.is_none() && form.has_password)
+                    (input.password.is_none() && form.has_stored_secret())
                         || (input.ssl_client_key.is_none() && form.has_ssl_client_key)
                 });
                 let form_id = form.nonce;

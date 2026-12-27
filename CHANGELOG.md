@@ -9,6 +9,9 @@ the Tauri app that came before it (0.x) lives in `sqail-legacy/`.
 
 ### sqail
 
+- **Drag a table or view onto the tab bar** to open a `SELECT` of its columns
+  in a new tab, on that table's connection. Procedures and functions open
+  their call.
 - **Foreign keys, checks and comments in the table designer.** New pages add,
   change, rename and drop foreign keys and `CHECK` constraints, and tables and
   columns can have comments on PostgreSQL and SQL Server (#175).

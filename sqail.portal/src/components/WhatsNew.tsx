@@ -24,7 +24,11 @@ const HIGHLIGHTS = [
     alt: "The assistant answering a question with a table and a query",
     title: "An assistant that sees the plan",
     text: "The AI assistant can now read a query's estimated plan, and it gets the statement you are working on plus the last error. When a query fails, one click asks why.",
-    points: ["Works with Claude Code or Grok, using your own sign-in", "Read-only, and stricter about it in this release"],
+    points: [
+      "Works with Claude Code or Grok, using your own sign-in",
+      "New: use a model you deployed in Azure Foundry, with your API key",
+      "Read-only, and stricter about it in this release",
+    ],
   },
   {
     shot: "schema",

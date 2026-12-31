@@ -59,7 +59,7 @@ export const FEATURES = [
     title: "AI assistant",
     headline: "Knows your schema, can't change it.",
     description:
-      "Ask about your data or have a query written, with the Claude Code or Grok you already use. It works through read-only tools and shows every query it runs.",
+      "Ask about your data or have a query written, with the Claude Code or Grok you already use, or your own model in Azure Foundry. It works through read-only tools and shows every query it runs.",
   },
   {
     icon: "PencilRuler",

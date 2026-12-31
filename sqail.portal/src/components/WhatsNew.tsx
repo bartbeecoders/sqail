@@ -6,6 +6,13 @@ const VERSION = "1.5";
 
 const HIGHLIGHTS = [
   {
+    shot: "confirm",
+    alt: "sqail asking before it runs a DELETE without a WHERE on a production connection",
+    title: "A second look before it's too late",
+    text: "An UPDATE or DELETE without WHERE, a TRUNCATE or a DROP now shows you the statement and the connection before it runs. A WHERE in a comment or a subquery doesn't count.",
+    points: ["Mark a connection Confirm writes to be asked before anything that may write", "One setting switches the question off"],
+  },
+  {
     shot: "editing",
     alt: "Pasted and edited cells in the result grid, waiting for review",
     title: "Edit data like a spreadsheet",
@@ -24,7 +31,7 @@ const HIGHLIGHTS = [
     alt: "The schema tree filtered on the word order",
     title: "Find anything in the schema",
     text: "The filter opens every match and stays fast with thousands of tables. Sequences, types, synonyms and triggers are in the tree now, and it reloads by itself after you change the schema.",
-    points: ["Drop views and routines from the tree", "Table-valued functions drag in as SELECT * FROM f()"],
+    points: ["Drag views and stored procedures into the editor", "Table-valued functions drag in as SELECT * FROM f()"],
   },
 ];
 
@@ -44,6 +51,22 @@ const MORE = [
   {
     title: "Your work is kept",
     text: "Settings and open tabs are written safely, files keep their encoding, and Ctrl+Z undoes one step at a time.",
+  },
+  {
+    title: "Tabs that fit",
+    text: "Tabs wrap onto extra rows instead of scrolling out of sight, and a double-click renames one.",
+  },
+  {
+    title: "A quicker tree",
+    text: "Click anywhere on a row, open a query with Ctrl+N, and script a SQL Server procedure as an ALTER.",
+  },
+  {
+    title: "Keys and checks",
+    text: "The table designer edits foreign keys, CHECK constraints and comments, and shows identity columns.",
+  },
+  {
+    title: "Azure sign-in with MFA",
+    text: "Sign in to Azure SQL on Microsoft's own page, and use strict encryption with SQL Server 2022.",
   },
 ];
 

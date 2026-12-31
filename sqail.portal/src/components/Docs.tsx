@@ -12,15 +12,15 @@ interface DocSection {
 const kbd = "font-mono text-text-primary";
 
 const SHORTCUTS: [string, string][] = [
-  ["Ctrl+Enter", "Run the statement at the cursor, or the selection"],
-  ["F5 / Ctrl+Shift+Enter", "Run the whole script"],
+  ["F5", "Run the selection, or the statement at the cursor"],
+  ["Ctrl+Enter / Ctrl+Shift+Enter", "Run the whole script"],
   ["Esc", "Cancel the running query"],
   ["Ctrl+E", "Show the plan of the statement at the cursor"],
   ["Ctrl+Space", "Complete (also opens by itself while typing)"],
   ["Ctrl+Shift+F", "Format the selection or the whole tab"],
   ["Ctrl+Shift+P", "Command palette"],
   ["Ctrl+P", "Quick open: a table or snippet"],
-  ["Ctrl+T / Ctrl+W", "New / close tab"],
+  ["Ctrl+N or Ctrl+T / Ctrl+W", "New / close tab"],
   ["Ctrl+O / Ctrl+S / Ctrl+Shift+S", "Open / save / save as"],
   ["Ctrl+/", "Comment or uncomment the selected lines"],
   ["Ctrl+F / Ctrl+H", "Find and replace"],
@@ -65,7 +65,7 @@ const SECTIONS: DocSection[] = [
             SQLite connection. The password goes to the service, encrypted, and never comes back.
           </li>
           <li>
-            Write SQL and press <span className={kbd}>Ctrl+Enter</span> to run the statement at the cursor.
+            Write SQL and press <span className={kbd}>F5</span> to run the statement at the cursor.
           </li>
         </ol>
       </div>

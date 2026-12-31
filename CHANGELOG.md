@@ -18,6 +18,7 @@ the Tauri app that came before it (0.x) lives in `sqail-legacy/`.
   if it was renamed. PostgreSQL keeps `CREATE OR REPLACE`, its way to change
   an existing one.
 - *Routines* in the tree is now called *Stored Procs*.
+- Updated the Linux Secret Service client (zbus, RUSTSEC-2026-0740).
 
 ## 1.5.2 — 2026-12-27
 

@@ -223,8 +223,8 @@ an admin token.
 
 | Keys | Action |
 |---|---|
-| Ctrl+Enter | Run the statement under the cursor, or the selection |
-| F5 / Ctrl+Shift+Enter | Run the whole script |
+| F5 | Run the selection, or the statement under the cursor when nothing is selected |
+| Ctrl+Enter / Ctrl+Shift+Enter | Run the whole script, whatever is selected |
 | Esc | Cancel the running query (Esc in the find bar, the completion list or a grid cell closes that first) |
 | Ctrl+E | Show the plan of the statement under the cursor |
 | Ctrl+Z / Ctrl+Y (or Ctrl+Shift+Z) | Undo / redo. Typing undoes a word or a line at a time (and at each pause, paste or cursor jump); a format, completion, replace, drop, insert, indent or comment toggle is one step of its own, so undoing it keeps what you typed before it |
@@ -260,6 +260,14 @@ clicks don't close them. Ctrl+W or *Close tab* in their menu still closes
 them. Untick *Pinned tabs on a separate row* (in the same menu, or Settings →
 Tabs) to keep them at the front of the one tab row instead. Pins are
 remembered with the open tabs.
+
+**Tab rows and names.** Tabs that don't fit next to each other go on extra
+rows. When the rows would take up more than about a third of the window, they
+scroll up and down. To rename a tab, double-click it or right-click →
+*Rename tab* (also *File → Rename tab*): Enter or a click elsewhere saves the
+name, Esc cancels. Names are remembered with the open tabs. A tab that shows a
+file can have another name than the file, which is not renamed; *Save as* to
+another file names the tab after that file.
 
 **File encodings.** sqail opens UTF-8 files with or without a byte-order
 mark, UTF-16 (LE or BE, with a byte-order mark, as older SSMS versions
@@ -824,12 +832,13 @@ each other's tabs and settings. To run two side by side, give the second
 its own folder with `SQAIL_CONFIG_DIR`.
 
 Example `keybindings.toml`. A list binds several shortcuts to one command,
-and an empty list `[]` removes a default shortcut. Problems (an unknown command
+and an empty list `[]` removes a default shortcut. A shortcut you give to one
+command stops being the default of another. Problems (an unknown command
 or a shortcut that can't be parsed) are reported once when sqail starts.
 
 ```toml
 "query.run" = "Ctrl+R"
-"query.run_script" = ["F5", "Ctrl+Shift+R"]
+"query.run_script" = ["Ctrl+Enter", "Ctrl+Shift+R"]
 "view.toggle_theme" = "Ctrl+Shift+T"
 "view.font_bigger" = []
 ```
@@ -844,7 +853,7 @@ Command ids: `query.run`, `query.run_script`, `query.cancel`,
 `view.font_smaller`, `view.toggle_theme`, `view.connections`,
 `view.history`, `view.snippets`, `view.sidebar`, `view.assistant`,
 `connection.new`, `connection.refresh`, `table.new`, `service.connect`,
-`app.settings`, `tab.pin`.
+`app.settings`, `tab.pin`, `tab.rename`.
 
 Client certificate for a service that requires mTLS, in `settings.toml`:
 

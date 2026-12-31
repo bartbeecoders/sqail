@@ -67,7 +67,7 @@ There are two ways to set it up:
 4. Click **+ Add** next to *Connections* in the sidebar, choose the engine
    and fill in the form (see [Connection settings](#connection-settings)).
 5. Click **Test**, then **Save**. The database appears in the sidebar.
-6. Open a tab (Ctrl+T), write SQL, and press **Ctrl+Enter**.
+6. Open a tab (Ctrl+N), write SQL, and press **Ctrl+Enter**.
 
 ---
 
@@ -326,7 +326,7 @@ The same form is used in sqail (**+ Add**) and on the admin page
 | Ctrl+Space | Complete (also opens by itself while typing) |
 | Ctrl+Shift+F | Format the selection or the whole tab |
 | Ctrl+Shift+P / Ctrl+P | Command palette / open a table or snippet |
-| Ctrl+T / Ctrl+W | New / close tab |
+| Ctrl+N or Ctrl+T / Ctrl+W | New / close tab |
 | Ctrl+O / Ctrl+S / Ctrl+Shift+S | Open / save / save as |
 | Ctrl+F | Find and replace |
 | F2 | Edit the selected cell (in edit mode) |

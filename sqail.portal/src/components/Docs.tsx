@@ -20,7 +20,7 @@ const SHORTCUTS: [string, string][] = [
   ["Ctrl+Shift+F", "Format the selection or the whole tab"],
   ["Ctrl+Shift+P", "Command palette"],
   ["Ctrl+P", "Quick open: a table or snippet"],
-  ["Ctrl+T / Ctrl+W", "New / close tab"],
+  ["Ctrl+N / Ctrl+W", "New / close tab"],
   ["Ctrl+O / Ctrl+S / Ctrl+Shift+S", "Open / save / save as"],
   ["Ctrl+/", "Comment or uncomment the selected lines"],
   ["Ctrl+F / Ctrl+H", "Find and replace"],

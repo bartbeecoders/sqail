@@ -565,7 +565,7 @@ fn coverage_of_a_postgres_catalog() {
     h.get_by_label("👁 mv  materialized");
 
     // Overloads, sequences, types.
-    h.get_by_label("Routines").click();
+    h.get_by_label("Stored Procs").click();
     h.run_steps(4);
     h.get_by_label("ƒ f(a integer)");
     h.get_by_label("ƒ f(a text)");
@@ -705,6 +705,92 @@ fn clicked_row_is_selected() {
     h.drop_at(at);
     h.run_steps(4);
     assert!(!selected(&h, "⊞ s2_table_4"));
+}
+
+/// A click beside a row's text, at either end of the tree, is a click on it.
+#[test]
+fn rows_are_clickable_over_the_full_width() {
+    let _e = env();
+    let mut h = app();
+    catalog(&mut h, 20, 3);
+    h.run_steps(2);
+    let click = |h: &mut Harness<'_, SqailApp>, label: &str, x: f32, button| {
+        let at = egui::pos2(x, h.get_by_label(label).rect().center().y);
+        h.hover_at(at);
+        h.step();
+        for pressed in [true, false] {
+            h.event(egui::Event::PointerButton {
+                pos: at,
+                button,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+            h.step();
+        }
+        h.run_steps(6);
+    };
+    let selected = |h: &Harness<'_, SqailApp>, label: &str| {
+        h.get_by_label(label)
+            .accesskit_node()
+            .is_selected()
+            .unwrap_or(false)
+    };
+    // The tree is 280 wide.
+    let (left, right) = (h.get_by_label("+ Query").rect().left() + 1.0, 250.0);
+    use egui::PointerButton::{Primary, Secondary};
+
+    // Headers open and are selected.
+    click(&mut h, "big", right, Primary);
+    click(&mut h, "s2", left, Primary);
+    assert!(selected(&h, "s2"));
+    click(&mut h, "Stored Procs", right, Primary);
+    assert!(selected(&h, "Stored Procs"));
+    // Rows without children, and their menu.
+    click(&mut h, "ƒ s2_fn", right, Primary);
+    assert!(selected(&h, "ƒ s2_fn"));
+    click(&mut h, "⊞ s2_table_4", right, Secondary);
+    assert!(selected(&h, "⊞ s2_table_4"));
+    h.get_by_label("SELECT top 100");
+}
+
+/// *+ Query* opens a tab on the selected row's connection. Ctrl+N does too,
+/// until a tab is used again: then it is that tab's connection.
+#[test]
+fn new_query_uses_the_selected_connection() {
+    let e = env();
+    let mut h = app();
+    catalog(&mut h, 20, 0);
+    h.state_mut().tabs[0].connection = Some(e.small);
+    h.run_steps(2);
+    let big = Some(BIG.parse().unwrap());
+    let active = |h: &Harness<'_, SqailApp>| {
+        let app = h.state();
+        (app.tabs.len(), app.tabs[app.active].connection)
+    };
+    let ctrl_n = |h: &mut Harness<'_, SqailApp>| {
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::N);
+        h.run_steps(4);
+    };
+
+    // Nothing selected: the active tab's connection.
+    h.get_by_label("+ Query").click();
+    h.run_steps(4);
+    assert_eq!(active(&h), (2, Some(e.small)));
+
+    h.get_by_label("big").click();
+    h.run_steps(4);
+    ctrl_n(&mut h);
+    assert_eq!(active(&h), (3, big));
+
+    // Back in a tab on the other connection.
+    h.state_mut().active = 0;
+    h.run_steps(2);
+    ctrl_n(&mut h);
+    assert_eq!(active(&h), (4, Some(e.small)));
+    // The button is next to the selected row, and goes by that.
+    h.get_by_label("+ Query").click();
+    h.run_steps(4);
+    assert_eq!(active(&h), (5, big));
 }
 
 /// Dropping a table on the tab bar opens its SELECT in a new tab, on the

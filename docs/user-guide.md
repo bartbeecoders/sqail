@@ -228,7 +228,7 @@ an admin token.
 | Ctrl+/ | Comment or uncomment the selected lines with `--` |
 | Ctrl+Shift+P | Command palette: every action, searchable |
 | Ctrl+P | Quick open: jump to a table or snippet |
-| Ctrl+T / Ctrl+W | New / close tab |
+| Ctrl+N or Ctrl+T / Ctrl+W | New / close tab. The new tab is on the active tab's connection, or on the one selected in the tree if you clicked there last |
 | Ctrl+PageDown / Ctrl+PageUp | Next / previous tab |
 | Ctrl+O / Ctrl+S / Ctrl+Shift+S | Open / save / save as (`.sql` files) |
 | Ctrl+F / Ctrl+H | Find and replace |
@@ -458,7 +458,8 @@ panel on the right collapses the same way (**»**, Ctrl+Shift+A), and both
 remember their state.
 
 * **Connections:** a tree of schemas, tables, views, columns, indexes, foreign
-  keys and routines, loaded lazily. Columns show their type and whether they
+  keys and routines (procedures and functions, under *Stored Procs*), loaded
+  lazily. **+ Query** above it opens a new tab on the selected row's connection. Columns show their type and whether they
   are an *identity* (*rowid* on SQLite) or *generated*. Right-click a table for *SELECT top 100*,
   *Design table…*, *Import CSV…*, *Script CREATE*, *Drop table…* or *Copy
   name*. *Import CSV* reads binary columns as `0x` + hex, the way CSV
@@ -476,7 +477,10 @@ remember their state.
   marked as such; partitions are listed under their parent table
   (*Partitions*), not with the tables. *Design table…* is offered only for
   plain tables. PostgreSQL overloads are listed with their argument types,
-  and *Script definition* and *Drop* act on that one overload. Sequences,
+  and *Script definition* and *Drop* act on that one overload.
+  *Script definition* opens a script that changes the existing routine: on SQL
+  Server its source with `ALTER` instead of `CREATE` (and its current name,
+  when it was renamed), on PostgreSQL `CREATE OR REPLACE`. Sequences,
   user-defined types and SQL Server synonyms have groups of their own under
   the schema, and triggers are listed under their table (*Triggers*).
   Switching the database of a SQL Server connection from the tree is not
@@ -517,9 +521,9 @@ remember their state.
   connection's tree is reloaded; in a manual-commit tab that happens when
   the transaction ends. DDL hidden in a string (`EXEC('…')`) or a
   procedure is not noticed: right-click a schema, its *Tables*, *Views* or
-  *Routines*, or a table for *Refresh*, or a connection for *Refresh
+  *Stored Procs*, or a table for *Refresh*, or a connection for *Refresh
   schema*.
-  Clicking a row, with either button, highlights it as the selected one.
+  Clicking anywhere on a row, with either button, highlights it as the selected one.
 * **History:** every query you ran, with its connection, duration and row
   count. Filter it, open an entry in a new tab, or clear it (*Clear* asks
   first). The last 5 000 entries are kept.

@@ -1,5 +1,6 @@
 //! SQL text helpers for the editor: lexing, highlighting, statement bounds.
 
+pub mod alter;
 pub mod complete;
 pub mod ddl;
 pub mod drop;

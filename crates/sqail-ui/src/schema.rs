@@ -279,9 +279,49 @@ pub struct SchemaTree {
     /// Tabs that ran schema-changing SQL inside a transaction still open,
     /// and their connection: its tree is reloaded when the transaction ends.
     ddl_pending: HashMap<u64, Uuid>,
+    /// The connection the selected row belongs to.
+    selected: Option<Uuid>,
+    /// The tree was clicked after the last switch to another tab or use of
+    /// the editor.
+    in_use: bool,
+    /// The active tab in the last frame.
+    active_tab: Option<u64>,
 }
 
 impl SchemaTree {
+    /// The connection of the selected row, if it can be queried.
+    fn selected_connection(&self, service: &crate::app::Service) -> Option<Uuid> {
+        service
+            .connection(self.selected?)
+            .filter(|c| c.engine != sqail_client::proto::Engine::Unknown)
+            .map(|c| c.id)
+    }
+
+    /// The connection of the selected row, while the tree is what was used
+    /// last (not a tab).
+    pub fn connection_in_use(&self, service: &crate::app::Service) -> Option<Uuid> {
+        self.selected_connection(service).filter(|_| self.in_use)
+    }
+
+    /// End of a frame: the active tab, and whether its editor has the focus.
+    pub fn tab_seen(&mut self, active: Option<u64>, editing: bool) {
+        if editing || active != self.active_tab {
+            self.in_use = false;
+        }
+        self.active_tab = active;
+    }
+
+    /// Note a click on a row drawn since the last call, as one of `conn`.
+    fn note_click(&mut self, ui: &egui::Ui, conn: Option<Uuid>) {
+        if ui
+            .data_mut(|d| d.remove_temp::<bool>(clicked_id()))
+            .is_some()
+        {
+            self.selected = conn;
+            self.in_use = conn.is_some();
+        }
+    }
+
     pub fn apply(&mut self, m: SchemaMsg) {
         self.revision += 1;
         let entry = self.data.entry(m.connection).or_default();
@@ -618,6 +658,8 @@ enum Action {
         conn: Uuid,
         schema: String,
         name: String,
+        /// A routine: script it as a change of the existing one.
+        alter: Option<sqail_client::proto::Engine>,
         /// PostgreSQL: script just this overload.
         arguments: Option<String>,
     },
@@ -659,6 +701,15 @@ pub fn sidebar_ui(ui: &mut egui::Ui, app: &mut SqailApp) {
     // The tree's toolbar.
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
+        let key = app.keymap.label(ui.ctx(), crate::commands::Command::NewTab);
+        if ui
+            .add(egui::Button::new("+ Query").small())
+            .on_hover_text(format!("New query tab on the selected connection ({key})"))
+            .clicked()
+        {
+            let conn = app.schema.selected_connection(&app.service);
+            app.new_tab(conn);
+        }
         if ui
             .add_enabled(connected, egui::Button::new("+ Connection").small())
             .on_hover_text("New connection")
@@ -676,7 +727,7 @@ pub fn sidebar_ui(ui: &mut egui::Ui, app: &mut SqailApp) {
     });
     ui.add(
         egui::TextEdit::singleline(&mut app.schema.filter)
-            .hint_text("Filter tables, routines, columns…")
+            .hint_text("Filter tables, stored procs, columns…")
             .desired_width(f32::INFINITY),
     );
     app.schema.filter_changed();
@@ -804,6 +855,8 @@ fn folder_node(
             }
         },
     );
+    // The folder's own row: its connections noted theirs.
+    app.schema.note_click(ui, None);
     let resp = &header.header_response;
     if let Some(conn) = conn_drop(ui, resp) {
         actions.push(Action::Move {
@@ -909,7 +962,7 @@ fn unsupported_connection_node(
         .response;
     // Clickable, so the right-click menu opens.
     let row = ui.interact(row.rect, row.id, egui::Sense::click());
-    select.end(ui, &row);
+    let row = select.end(ui, row);
     row.on_hover_text(format!(
         "Engine '{}' is not supported by this sqail version. Update sqail to use this connection.",
         c.params.engine_name()
@@ -923,6 +976,29 @@ fn unsupported_connection_node(
 }
 
 fn connection_node(
+    ui: &mut egui::Ui,
+    t: TreeCtx<'_>,
+    client: &Option<Client>,
+    c: &Connection,
+    filter: &str,
+    dark: bool,
+    actions: &mut Vec<Action>,
+) {
+    let TreeCtx {
+        schema,
+        worker,
+        folders,
+    } = t;
+    let t = TreeCtx {
+        schema: &mut *schema,
+        worker,
+        folders,
+    };
+    connection_rows(ui, t, client, c, filter, dark, actions);
+    schema.note_click(ui, Some(c.id));
+}
+
+fn connection_rows(
     ui: &mut egui::Ui,
     mut t: TreeCtx<'_>,
     client: &Option<Client>,
@@ -1311,7 +1387,7 @@ fn object_row(
             resp
         })
         .inner;
-    row.end(ui, &resp);
+    let resp = row.end(ui, resp);
     resp.context_menu(|ui| {
         if ui.button("Copy name").clicked() {
             // A trigger's name is not schema-qualified on PostgreSQL.
@@ -1349,7 +1425,9 @@ fn routines_group(
     let open = t.schema.reveal(header_id(ui, salt), hit);
     tree_header(
         ui,
-        CollapsingHeader::new("Routines").id_salt(salt).open(open),
+        CollapsingHeader::new("Stored Procs")
+            .id_salt(salt)
+            .open(open),
         |ui| {
             let key = SchemaKey::Routines(schema.into());
             match t.schema.get(client, t.worker, conn, key.clone()) {
@@ -1396,7 +1474,7 @@ fn routines_group(
 fn refresh_schema_item(ui: &mut egui::Ui, conn: Uuid, schema: &str, actions: &mut Vec<Action>) {
     if ui
         .button("Refresh")
-        .on_hover_text("Reload this schema's tables, views and routines")
+        .on_hover_text("Reload this schema's tables, views and stored procs")
         .clicked()
     {
         actions.push(Action::RefreshSchema {
@@ -1446,7 +1524,7 @@ fn routine_node(
             resp
         })
         .inner;
-    row.end(ui, &resp);
+    let resp = row.end(ui, resp);
     let resp = if kind == ObjectKind::TableFunction {
         resp.on_hover_text("Table-valued function: query it with SELECT * FROM name()")
     } else {
@@ -1464,6 +1542,7 @@ fn routine_node(
         if ui.button("Script definition").clicked() {
             actions.push(Action::Ddl {
                 conn,
+                alter: Some(engine),
                 schema: schema.into(),
                 name: name.clone(),
                 arguments: arguments.clone(),
@@ -1522,8 +1601,13 @@ fn selection_id() -> egui::Id {
     egui::Id::unique("schema_tree_selected")
 }
 
-/// A tree row that can be selected: a click (either button) selects it, and
-/// the selected row is drawn highlighted over the tree's full width.
+/// Set when a row is clicked, until [`SchemaTree::note_click`] takes it.
+fn clicked_id() -> egui::Id {
+    egui::Id::unique("schema_tree_clicked")
+}
+
+/// A tree row that can be selected: a click (either button) anywhere on the
+/// tree's full width selects it, and the selected row is drawn highlighted.
 struct Row {
     /// Identifies the row across frames.
     key: egui::Id,
@@ -1540,15 +1624,22 @@ impl Row {
         }
     }
 
-    /// Call after drawing the row, with its response.
-    fn end(self, ui: &egui::Ui, resp: &egui::Response) {
+    /// Call after drawing the row, with its response. Returns the response
+    /// over the tree's full width; use that one from here on.
+    fn end(self, ui: &egui::Ui, resp: egui::Response) -> egui::Response {
+        let rect = egui::Rect::from_x_y_ranges(ui.clip_rect().x_range(), resp.rect.y_range());
+        // The same widget again, wider: a click beside the text is a click
+        // on it. (`union`: egui wants one of the two to contain the other.)
+        let resp = ui.interact(rect.union(resp.rect), resp.id, egui::Sense::click());
         if resp.clicked() || resp.secondary_clicked() {
-            ui.data_mut(|d| d.insert_temp(selection_id(), self.key));
+            ui.data_mut(|d| {
+                d.insert_temp(selection_id(), self.key);
+                d.insert_temp(clicked_id(), true);
+            });
         }
         if ui.data(|d| d.get_temp(selection_id())) != Some(self.key) {
-            return;
+            return resp;
         }
-        let rect = egui::Rect::from_x_y_ranges(ui.clip_rect().x_range(), resp.rect.y_range());
         // See-through, so weak text (column types) stays readable on it.
         let fill = ui.visuals().selection.bg_fill.gamma_multiply(0.5);
         let mut bar = rect;
@@ -1563,6 +1654,7 @@ impl Row {
         );
         ui.ctx()
             .accesskit_node_builder(resp.id, |n| n.set_selected(true));
+        resp
     }
 }
 
@@ -1573,9 +1665,9 @@ fn tree_header<R>(
     body: impl FnOnce(&mut egui::Ui) -> R,
 ) -> egui::CollapsingResponse<R> {
     let background = ui.painter().add(egui::Shape::Noop);
-    let resp = header.show(ui, body);
+    let mut resp = header.show(ui, body);
     let key = resp.header_response.id;
-    Row { key, background }.end(ui, &resp.header_response);
+    resp.header_response = Row { key, background }.end(ui, resp.header_response);
     resp
 }
 
@@ -1588,8 +1680,7 @@ fn leaf_row(
     let row = Row::begin(ui, salt);
     let rect = ui.horizontal(add).response.rect;
     let resp = ui.interact(rect, row.key, egui::Sense::click());
-    row.end(ui, &resp);
-    resp
+    row.end(ui, resp)
 }
 
 /// Lists longer than this draw only the rows on screen.
@@ -1950,6 +2041,7 @@ fn table_node(
         if ui.button("Script CREATE").clicked() {
             actions.push(Action::Ddl {
                 conn,
+                alter: None,
                 schema: schema.into(),
                 name: name.clone(),
                 arguments: None,
@@ -2125,6 +2217,7 @@ fn apply(app: &mut SqailApp, a: Action, ctx: &egui::Context) {
         }
         Action::Ddl {
             conn,
+            alter,
             schema,
             name,
             arguments,
@@ -2141,7 +2234,10 @@ fn apply(app: &mut SqailApp, a: Action, ctx: &egui::Context) {
                     Ok(d) => Msg::OpenInTab {
                         connection: conn,
                         title: format!("{name}.sql"),
-                        text: d.ddl,
+                        text: match alter {
+                            Some(e) => sql::alter::alter_routine(e, &d.ddl, &schema, &name),
+                            None => d.ddl,
+                        },
                         run: false,
                     },
                     // The service says why (e.g. which GRANT is missing): put

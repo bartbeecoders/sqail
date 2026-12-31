@@ -1898,7 +1898,9 @@ impl SqailApp {
                 }
             }
             Command::NewTab => {
-                self.new_tab(None);
+                // On the tree's connection when that was used last.
+                let conn = self.schema.connection_in_use(&self.service);
+                self.new_tab(conn);
             }
             Command::CloseTab => self.request_close_tab(idx),
             Command::NextTab if !self.tabs.is_empty() => self.active = (idx + 1) % self.tabs.len(),
@@ -2949,6 +2951,10 @@ impl eframe::App for SqailApp {
         self.autosave_workspace(false);
         crate::dialogs::show(&ctx, self);
         self.focus_seen = (ctx.memory(|m| m.focused()), ctx.text_edit_focused());
+        let tab = self.tabs.get(self.active);
+        let editing =
+            self.focus_seen.0.is_some() && self.focus_seen.0 == tab.map(|t| t.editor_id());
+        self.schema.tab_seen(tab.map(|t| t.id), editing);
 
         let running = self
             .tabs

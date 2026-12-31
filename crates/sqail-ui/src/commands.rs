@@ -189,7 +189,7 @@ impl Command {
             Command::RunScript => &["F5", "Ctrl+Shift+Enter"],
             Command::Cancel => &["Escape"],
             Command::Explain => &["Ctrl+E"],
-            Command::NewTab => &["Ctrl+T"],
+            Command::NewTab => &["Ctrl+N", "Ctrl+T"],
             Command::CloseTab => &["Ctrl+W"],
             Command::NextTab => &["Ctrl+PageDown"],
             Command::PrevTab => &["Ctrl+PageUp"],

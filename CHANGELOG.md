@@ -5,6 +5,20 @@ All notable changes to sqail and sqail-service. Versions follow
 `v<version>`. Version 1.0.0 was released as sqail2 (tag `sqail2-v1.0.0`);
 the Tauri app that came before it (0.x) lives in `sqail-legacy/`.
 
+## Unreleased
+
+### sqail
+
+- **Click anywhere on a tree row.** Selecting, opening, dragging and
+  right-clicking work over the full width of the tree, not just on the text.
+- **+ Query** above the tree, and **Ctrl+N**, open a new query tab on the
+  connection selected in the tree. Ctrl+T still works.
+- **Script definition writes an `ALTER` script** for SQL Server procedures and
+  functions instead of the original `CREATE`, with the object's current name
+  if it was renamed. PostgreSQL keeps `CREATE OR REPLACE`, its way to change
+  an existing one.
+- *Routines* in the tree is now called *Stored Procs*.
+
 ## 1.5.2 — 2026-12-27
 
 ### sqail

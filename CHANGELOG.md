@@ -9,6 +9,16 @@ the Tauri app that came before it (0.x) lives in `sqail-legacy/`.
 
 ### sqail
 
+- **Click anywhere on a tree row.** Selecting, opening, dragging and
+  right-clicking work over the full width of the tree, not just on the text.
+- **+ Query** above the tree, and **Ctrl+N**, open a new query tab on the
+  connection selected in the tree. Ctrl+T still works.
+- **Script definition writes an `ALTER` script** for SQL Server procedures and
+  functions instead of the original `CREATE`, with the object's current name
+  if it was renamed. PostgreSQL keeps `CREATE OR REPLACE`, its way to change
+  an existing one.
+- *Routines* in the tree is now called *Stored Procs*.
+- Updated the Linux Secret Service client (zbus, RUSTSEC-2026-0740).
 - **F5 and Ctrl+Enter swapped.** F5 now runs the selection, or the statement
   at the cursor when nothing is selected. Ctrl+Enter runs the whole script, as
   Ctrl+Shift+Enter still does. Shortcuts you set in `keybindings.toml` stay as

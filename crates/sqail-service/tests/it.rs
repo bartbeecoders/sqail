@@ -3481,6 +3481,45 @@ async fn published_openapi_document_is_current() {
     );
 }
 
+/// A client that doesn't know `confirm_writes` (an older sqail) leaves it out
+/// of its update, which must not switch the option off.
+#[tokio::test]
+async fn confirm_writes_survives_an_update_that_omits_it() {
+    let h = harness().await;
+    let path = h.dir.path().join("t.db");
+    let body = |confirm: Option<bool>| {
+        let mut b = json!({
+            "name": "prod",
+            "params": {"engine": "sqlite", "path": path, "create": true},
+        });
+        if let Some(c) = confirm {
+            b["confirm_writes"] = json!(c);
+        }
+        b
+    };
+    let plain = h.create_connection(body(None)).await;
+    let id = h.create_connection(body(Some(true))).await;
+    let get = async |id: Uuid| {
+        h.get_json::<Connection>(&format!("/v1/connections/{id}"))
+            .await
+            .confirm_writes
+    };
+    assert!(!get(plain).await, "off by default");
+    assert!(get(id).await);
+    for (update, expected) in [(None, true), (Some(false), false), (None, false)] {
+        let res = h
+            .http
+            .put(h.url(&format!("/v1/connections/{id}")))
+            .bearer_auth(&h.admin)
+            .json(&body(update))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), 200);
+        assert_eq!(get(id).await, expected, "{update:?}");
+    }
+}
+
 #[tokio::test]
 async fn no_bootstrap_token_when_disabled() {
     let dir = tempfile::tempdir().unwrap();

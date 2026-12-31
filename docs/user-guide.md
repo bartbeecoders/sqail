@@ -104,7 +104,12 @@ exists only in your own sqail, until you move a connection into it.
 | SQLite | The path is a file on the **service's** machine and must be inside one of the service's `sqlite.allowed_dirs` (and not in the service's own data folder). `ATTACH` and `VACUUM INTO` follow the same rule, and read-only profiles can't use them on files at all. |
 
 Give production profiles a colour and an environment tag. Both show in the
-status bar while that connection is active. **Read-only** profiles also can't
+status bar while that connection is active. Tick **Confirm writes** on them as
+well: sqail then asks before it runs anything that may write (see
+[Dangerous statements](#dangerous-statements)) and tints the toolbar in the
+connection's colour (red when it has none). The option is stored on the
+service, so it applies to everyone who uses the connection, and needs a
+service that knows it. **Read-only** profiles also can't
 be edited in the grid. How strictly "read-only" is enforced depends on the
 engine:
 
@@ -118,7 +123,7 @@ engine:
 * **SQL Server:** the connection declares `ApplicationIntent=ReadOnly`, which
   routes it to a readable secondary in an availability group but doesn't block
   writes on a plain server. For a hard guarantee, use a login that only has
-  read permissions.
+  read permissions; *Confirm writes* at least asks first.
 
 ### PostgreSQL TLS
 
@@ -204,7 +209,8 @@ already have a connection are greyed out.
   stored password or client secret.
 * New PostgreSQL connections get the server's admin login and SSL mode
   `require`; edit them to enter the password.
-* Colour, environment tag and read-only are copied from the original.
+* Colour, environment tag, read-only and *Confirm writes* are copied from the
+  original.
 
 The identity needs the **Reader** role (or another role that can list these
 resources) on the subscriptions, and the service host needs HTTPS access to
@@ -287,6 +293,32 @@ tables, schemas and CTEs instead of columns: after `FROM`, `JOIN`,
 `CROSS`/`OUTER APPLY`, `UPDATE`, `INTO`, `MERGE … USING`, a comma in the
 `FROM` list (also after an alias or a table hint such as
 `WITH (NOLOCK)`), and on SQL Server after `INSERT`, `DELETE` and `MERGE`.
+
+### Dangerous statements
+
+Before sqail runs one of these, it shows the statement and the name of the
+connection, and asks:
+
+* `UPDATE` or `DELETE` without a `WHERE` of its own. One in a comment, a
+  string or a subquery doesn't count.
+* `TRUNCATE` and `DROP`, including `ALTER TABLE … DROP COLUMN`.
+* On connections with **Confirm writes**: everything else that may write, such
+  as `INSERT`, `CREATE`, `GRANT`, `SELECT … INTO` and any procedure call
+  (sqail can't tell what a procedure does). Session and transaction
+  statements (`SET`, `BEGIN`, `COMMIT`, …) don't ask.
+
+**Run anyway** runs everything you started, not only the listed statements.
+Enter and Esc cancel. A plain `SELECT` never asks. Neither do changes to SQL
+Server `#temp` tables and `@table` variables unless *Confirm writes* is on, nor
+*Explain analyze*, which rolls its changes back. Grid edits, CSV import, the
+table designer and *Drop…* have their own dialogs.
+
+This catches slips; it is not a security boundary. sqail doesn't look inside
+SQL in strings (`EXEC('…')`, a PostgreSQL `DO` block) or know what a function
+called by a `SELECT` does. To switch all of it off, also for connections with
+*Confirm writes*, untick Settings → Queries → **Ask before running them**.
+
+### Transactions and plans
 
 **Transactions:** every tab has its own server session. `BEGIN … COMMIT`
 spans runs, and the status bar shows **in transaction** while one is open.
@@ -743,7 +775,7 @@ window. Changes apply right away and are saved to `settings.toml`.
 | Appearance | **Theme**, **interface size** (75–200 %), **editor font size** |
 | Editor | Complete while typing; formatter keyword case and indent (2 or 4 spaces) |
 | Tabs | Pinned tabs on a separate row. **Ask before closing a tab with unsaved changes** (on by default). Off, such a tab closes at once and its changes are lost. A tab with an open transaction always asks, because closing it rolls the transaction back. |
-| Queries | Row limit per result set; multi-line rows; CSV export: write a UTF-8 BOM (on by default on Windows, so Excel reads accented text correctly) and the text written for NULL (empty by default) |
+| Queries | **Ask before running [dangerous statements](#dangerous-statements)** (on by default); row limit per result set; multi-line rows; CSV export: write a UTF-8 BOM (on by default on Windows, so Excel reads accented text correctly) and the text written for NULL (empty by default) |
 | Service | Start the local service when sqail starts |
 | AI assistant | Provider, model and program path per provider, rows shown to the model, sending the active tab's SQL |
 

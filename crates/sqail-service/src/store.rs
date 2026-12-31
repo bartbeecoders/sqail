@@ -55,6 +55,8 @@ const MIGRATIONS: &[&str] = &[
 "#,
     // PostgreSQL client private keys, encrypted the same way as `secret`.
     "ALTER TABLE connections ADD COLUMN ssl_key TEXT;",
+    // Clients ask before running anything that may write.
+    "ALTER TABLE connections ADD COLUMN confirm_writes INTEGER NOT NULL DEFAULT 0;",
 ];
 
 pub struct Store {
@@ -79,6 +81,7 @@ pub struct ConnectionRecord<'a> {
     /// Already encrypted.
     pub ssl_key: Option<&'a str>,
     pub read_only: bool,
+    pub confirm_writes: bool,
     pub color: Option<&'a str>,
     pub environment: Option<&'a str>,
     pub folder: Option<&'a str>,
@@ -247,8 +250,8 @@ impl Store {
         let id = Uuid::new_v4();
         let now = ts(Utc::now());
         self.db().execute(
-            "INSERT INTO connections (id, name, params, secret, read_only, color, environment, folder, created_at, updated_at, ssl_key)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, ?10)",
+            "INSERT INTO connections (id, name, params, secret, read_only, color, environment, folder, created_at, updated_at, ssl_key, confirm_writes)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, ?10, ?11)",
             params![
                 id.to_string(),
                 rec.name,
@@ -259,7 +262,8 @@ impl Store {
                 rec.environment,
                 rec.folder,
                 now,
-                rec.ssl_key
+                rec.ssl_key,
+                rec.confirm_writes
             ],
         )?;
         Ok(id)
@@ -268,7 +272,7 @@ impl Store {
     pub fn connection_update(&self, id: Uuid, rec: &ConnectionRecord<'_>) -> Result<bool> {
         Ok(self.db().execute(
             "UPDATE connections SET name = ?2, params = ?3, secret = ?4, read_only = ?5, color = ?6,
-                    environment = ?7, folder = ?8, updated_at = ?9, ssl_key = ?10
+                    environment = ?7, folder = ?8, updated_at = ?9, ssl_key = ?10, confirm_writes = ?11
              WHERE id = ?1",
             params![
                 id.to_string(),
@@ -280,7 +284,8 @@ impl Store {
                 rec.environment,
                 rec.folder,
                 ts(Utc::now()),
-                rec.ssl_key
+                rec.ssl_key,
+                rec.confirm_writes
             ],
         )? == 1)
     }
@@ -353,7 +358,7 @@ impl Store {
 }
 
 const TOKEN_COLS: &str = "id, name, scope, created_at, last_used_at, revoked";
-const CONN_COLS: &str = "id, name, params, secret, read_only, color, environment, folder, created_at, updated_at, ssl_key";
+const CONN_COLS: &str = "id, name, params, secret, read_only, color, environment, folder, created_at, updated_at, ssl_key, confirm_writes";
 
 fn token_from_row(r: &Row<'_>) -> rusqlite::Result<TokenInfo> {
     Ok(TokenInfo {
@@ -389,6 +394,7 @@ fn stored_from_row(r: &Row<'_>) -> rusqlite::Result<StoredConnection> {
             has_password: secret.is_some(),
             has_ssl_client_key: ssl_key.is_some(),
             read_only: r.get(4)?,
+            confirm_writes: r.get(11)?,
             color: r.get(5)?,
             environment: r.get(6)?,
             folder: r.get(7)?,
@@ -476,6 +482,7 @@ mod tests {
             secret: Some("v1:abc"),
             ssl_key: None,
             read_only: false,
+            confirm_writes: false,
             color: None,
             environment: Some("dev"),
             folder: None,
@@ -485,7 +492,9 @@ mod tests {
         assert_eq!(got.info.name, "local");
         assert!(got.info.has_password);
         assert!(!got.info.has_ssl_client_key);
+        assert!(!got.info.confirm_writes);
         rec.name = "renamed";
+        rec.confirm_writes = true;
         let before = s.connection_get(id).unwrap().unwrap();
         assert!(s.connection_rotate_secret(id, "v1:abc", "v1:new").unwrap());
         assert!(
@@ -500,6 +509,7 @@ mod tests {
         assert!(s.connection_update(id, &rec).unwrap());
         let got = s.connection_get(id).unwrap().unwrap();
         assert_eq!(got.info.name, "renamed");
+        assert!(got.info.confirm_writes);
         assert!(!got.info.has_password);
         assert!(got.info.has_ssl_client_key);
         assert_eq!(got.ssl_key.as_deref(), Some("v1:key"));
@@ -529,6 +539,7 @@ mod tests {
                 secret: None,
                 ssl_key: Some("v1:key"),
                 read_only: false,
+                confirm_writes: false,
                 color: None,
                 environment: None,
                 folder: None,

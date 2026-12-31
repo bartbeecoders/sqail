@@ -825,8 +825,35 @@ impl SqailApp {
 
     // ------------------------------------------------------------ queries --
 
-    /// Run `sql` in tab `idx` on its session (opened on first use).
+    /// Run `sql` in tab `idx`, after asking when it holds statements the user
+    /// wants to confirm (see [`crate::sql::confirm`]).
     pub fn run_sql(&mut self, idx: usize, sql: String) {
+        if let Some(ask) = self.needs_confirmation(idx, &sql) {
+            self.dialog = Dialog::ConfirmRun(Box::new(ask));
+            return;
+        }
+        self.run_confirmed(idx, sql);
+    }
+
+    /// What to ask before running `sql` in tab `idx`; `None` to just run it
+    /// (or to let the run report why it can't).
+    fn needs_confirmation(&self, idx: usize, sql: &str) -> Option<crate::dialogs::ConfirmRun> {
+        if !self.settings.confirm_statements || self.service.client.is_none() {
+            return None;
+        }
+        let tab = self.tabs.get(idx)?;
+        if tab.session_busy || tab.run.as_ref().is_some_and(|r| r.running) {
+            return None;
+        }
+        let conn = tab.connection.and_then(|c| self.service.connection(c))?;
+        let findings = crate::sql::confirm::check(sql, conn.engine, conn.confirm_writes);
+        (!findings.is_empty())
+            .then(|| crate::dialogs::ConfirmRun::new(tab.id, conn, sql.to_string(), &findings))
+    }
+
+    /// Run `sql` in tab `idx` on its session (opened on first use), without
+    /// asking.
+    pub fn run_confirmed(&mut self, idx: usize, sql: String) {
         let Some(client) = self.service.client.clone() else {
             self.notify("Not connected to a service.", true);
             return;
@@ -1122,8 +1149,21 @@ impl SqailApp {
             }
             Msg::ConnSaved(r) => match r {
                 Ok(conn) => {
+                    let asked_confirm_writes = matches!(
+                        &self.dialog,
+                        Dialog::Connection(form) if form.confirm_writes
+                    );
                     self.dialog = Dialog::None;
-                    self.notify(format!("Saved connection “{}”.", conn.name), false);
+                    // An older service ignores the option.
+                    if asked_confirm_writes && !conn.confirm_writes {
+                        self.notify(
+                            "Saved, but this sqail-service is too old to store “Confirm \
+                             writes”. Update the service.",
+                            true,
+                        );
+                    } else {
+                        self.notify(format!("Saved connection “{}”.", conn.name), false);
+                    }
                     self.schema.invalidate(conn.id);
                     if let Some(tab) = self.tabs.get_mut(self.active)
                         && tab.connection.is_none()
@@ -2305,6 +2345,9 @@ impl SqailApp {
                 if conn.read_only {
                     label.push_str(" · read-only");
                 }
+                if conn.confirm_writes {
+                    label.push_str(" · confirm writes");
+                }
                 ui.label(RichText::new(label).small());
             }
 
@@ -2638,11 +2681,39 @@ impl SqailApp {
         }
     }
 
+    /// The toolbar background on a connection with *Confirm writes*: its
+    /// colour (red when it has none), faint enough to read the text on.
+    pub fn toolbar_tint(&self, dark: bool) -> Option<Color32> {
+        let conn = self
+            .tabs
+            .get(self.active)
+            .and_then(|t| t.connection)
+            .and_then(|c| self.service.connection(c))
+            .filter(|c| c.confirm_writes)?;
+        let color = conn.color.as_deref().and_then(theme::parse_hex);
+        Some(
+            color
+                .unwrap_or(Color32::from_rgb(0xd6, 0x45, 0x45))
+                .gamma_multiply(if dark { 0.35 } else { 0.25 }),
+        )
+    }
+
     fn central(&mut self, ui: &mut egui::Ui) {
         self.tab_strip(ui);
-        self.toolbar(ui);
         let dark = ui.visuals().dark_mode;
         let idx = self.active;
+        match self.toolbar_tint(dark) {
+            Some(tint) => {
+                egui::Frame::new()
+                    .fill(tint)
+                    .inner_margin(egui::Margin::symmetric(6, 4))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        self.toolbar(ui);
+                    });
+            }
+            None => self.toolbar(ui),
+        }
         let engine = self.engine_of(self.tabs.get(idx).and_then(|t| t.connection));
         let conn_color = self
             .tabs

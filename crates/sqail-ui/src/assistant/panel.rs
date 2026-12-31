@@ -105,6 +105,21 @@ pub fn ui(ui: &mut egui::Ui, app: &mut SqailApp) {
         .small()
         .weak(),
     );
+    if !locked && provider == Provider::AzureFoundry {
+        ui.horizontal(|ui| {
+            let ready = app.settings.assistant.foundry();
+            let text = match &ready {
+                Ok(d) => format!("Deployment: {}", d.name),
+                Err(_) => "Needs an endpoint, a deployment and an API key.".into(),
+            };
+            ui.label(RichText::new(text).small().weak());
+            if ui.small_button("Set up…").clicked() {
+                app.dialog = crate::dialogs::Dialog::Settings(Box::new(
+                    crate::settings_ui::SettingsPage::assistant(),
+                ));
+            }
+        });
+    }
     ui.separator();
 
     let mut actions = Vec::new();

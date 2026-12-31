@@ -25,6 +25,8 @@ egui = { version = "0.37", features = ["monochrome_emoji_fonts"] }
 egui_extras = "0.37"
 tokio = { version = "1.53", features = ["rt-multi-thread", "sync", "time", "macros", "process", "io-std", "io-util"] }
 futures = "0.3"
+# The assistant's Azure Foundry models; same setup as sqail-client's.
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "stream", "http2"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 directories = "6"
 toml = "1"

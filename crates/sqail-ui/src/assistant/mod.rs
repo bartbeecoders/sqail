@@ -1,8 +1,10 @@
 //! The AI assistant: a chat panel that runs Claude Code or Grok headless,
 //! with sqail's own MCP server (`sqail mcp`) as their only tools, so they can
-//! explore the active connection and test read-only queries.
+//! explore the active connection and test read-only queries. Models in Azure
+//! Foundry are called directly and get the same tools.
 
 pub mod cli;
+pub mod foundry;
 pub mod guard;
 pub mod mcp;
 pub mod panel;
@@ -32,6 +34,10 @@ pub struct AssistantSettings {
     /// Model passed to the CLI; empty = the CLI's default.
     pub claude_model: Option<String>,
     pub grok_model: Option<String>,
+    /// Azure Foundry: the resource's address and the deployment to use. The
+    /// API key is in the OS credential store, see `secrets.rs`.
+    pub foundry_endpoint: Option<String>,
+    pub foundry_deployment: Option<String>,
     /// Most rows one assistant query shows the model.
     pub max_rows: u64,
     /// Send the SQL of the active tab along with the question.
@@ -47,6 +53,8 @@ impl Default for AssistantSettings {
             grok_path: None,
             claude_model: None,
             grok_model: None,
+            foundry_endpoint: None,
+            foundry_deployment: None,
             max_rows: mcp::DEFAULT_ROWS,
             include_editor: true,
             open: false,
@@ -59,6 +67,7 @@ impl AssistantSettings {
         match p {
             Provider::ClaudeCode => self.claude_path.clone(),
             Provider::Grok => self.grok_path.clone(),
+            Provider::AzureFoundry => None,
         }
     }
 
@@ -66,7 +75,24 @@ impl AssistantSettings {
         match p {
             Provider::ClaudeCode => self.claude_model.clone(),
             Provider::Grok => self.grok_model.clone(),
+            Provider::AzureFoundry => self.foundry_deployment.clone(),
         }
+    }
+
+    /// The Azure Foundry deployment to talk to, or what is missing.
+    pub fn foundry(&self) -> Result<foundry::Deployment, String> {
+        let hint = "Set it in Settings → AI assistant.";
+        let endpoint = self
+            .foundry_endpoint
+            .as_deref()
+            .ok_or_else(|| format!("No Azure Foundry endpoint. {hint}"))?;
+        let endpoint = foundry::Endpoint::parse(endpoint)
+            .map_err(|e| format!("Azure Foundry endpoint: {e}. {hint}"))?;
+        let name = self
+            .foundry_deployment
+            .clone()
+            .ok_or_else(|| format!("No Azure Foundry deployment name. {hint}"))?;
+        Ok(foundry::Deployment { endpoint, name })
     }
 }
 
@@ -94,6 +120,8 @@ pub struct Conversation {
     pub workdir: PathBuf,
     /// The CLI's session, to continue with follow-up questions.
     pub session: Option<String>,
+    /// The conversation with an Azure Foundry model.
+    pub foundry: foundry::Chat,
 }
 
 #[derive(Default)]
@@ -442,6 +470,19 @@ impl SqailApp {
             return;
         };
         let settings = self.settings.assistant.clone();
+        let provider = match &self.assistant.conversation {
+            Some(c) => c.provider,
+            None => settings.provider,
+        };
+        // Before the conversation starts, so the question stays in the box.
+        let deployment = match (provider, settings.foundry()) {
+            (Provider::AzureFoundry, Ok(d)) => Some(d),
+            (Provider::AzureFoundry, Err(e)) => {
+                self.assistant.entries.push(Entry::Error(e));
+                return;
+            }
+            _ => None,
+        };
         let conversation = self
             .assistant
             .conversation
@@ -452,12 +493,37 @@ impl SqailApp {
                 engine: conn.engine,
                 workdir: conversations_dir().join(Uuid::new_v4().to_string()),
                 session: None,
+                foundry: Default::default(),
             });
         // "Ask assistant" already put the SQL and error in the question.
         let include_editor =
             !std::mem::take(&mut self.assistant.no_editor_once) && settings.include_editor;
         let (context, note) = tab_context(tab, conversation, include_editor);
         let prompt = format!("{question}{context}");
+        let instructions = instructions(
+            conversation.engine,
+            &conversation.connection_name,
+            mcp::effective_max_rows(settings.max_rows),
+        );
+        if let Some(deployment) = deployment {
+            let turn = foundry::Request {
+                deployment,
+                // Read on the worker, below.
+                api_key: String::new(),
+                instructions,
+                prompt,
+                chat: conversation.foundry.clone(),
+                service: profile,
+                token,
+                connection: conn.id,
+                max_rows: mcp::effective_max_rows(settings.max_rows),
+                limits: cli::Limits::default(),
+            };
+            let dir = crate::settings::config_dir();
+            return self.assistant_start(question, note, move |on_event, stop| {
+                foundry_turn(turn, dir, on_event, stop)
+            });
+        }
         let mut env = vec![
             (mcp::Env::URL.to_string(), profile.url.clone()),
             (mcp::Env::TOKEN.to_string(), token),
@@ -487,11 +553,7 @@ impl SqailApp {
             provider: conversation.provider,
             program: settings.program(conversation.provider),
             model: settings.model(conversation.provider),
-            instructions: instructions(
-                conversation.engine,
-                &conversation.connection_name,
-                mcp::effective_max_rows(settings.max_rows),
-            ),
+            instructions,
             prompt,
             resume: conversation.session.clone(),
             workdir: conversation.workdir.clone(),
@@ -499,6 +561,21 @@ impl SqailApp {
             env,
             limits: cli::Limits::default(),
         };
+        self.assistant_start(question, note, move |on_event, stop| {
+            cli::run(req, on_event, stop)
+        });
+    }
+
+    /// Show the question and run `turn` on the worker, its events going to
+    /// the conversation.
+    fn assistant_start<F>(
+        &mut self,
+        question: String,
+        note: Option<String>,
+        turn: impl FnOnce(Box<dyn FnMut(Event) + Send>, oneshot::Receiver<()>) -> F + Send + 'static,
+    ) where
+        F: Future<Output = anyhow::Result<cli::Outcome>> + Send + 'static,
+    {
         self.assistant.entries.push(Entry::User(question));
         self.assistant.entries.extend(note.map(Entry::Note));
         self.assistant.input.clear();
@@ -508,17 +585,13 @@ impl SqailApp {
         self.assistant.running = Some((run, tx));
         self.worker.spawn(move |sink| async move {
             let events = sink.clone();
-            let result = cli::run(
-                req,
-                move |ev| {
-                    events.send(Msg::Assistant {
-                        run,
-                        update: Update::Event(ev),
-                    })
-                },
-                rx,
-            )
-            .await;
+            let on_event = Box::new(move |ev| {
+                events.send(Msg::Assistant {
+                    run,
+                    update: Update::Event(ev),
+                })
+            });
+            let result = turn(on_event, rx).await;
             let finished = match result {
                 Ok(cli::Outcome::Finished) => Ok(true),
                 Ok(cli::Outcome::Stopped) => Ok(false),
@@ -530,6 +603,25 @@ impl SqailApp {
             });
         });
     }
+}
+
+/// One turn with an Azure Foundry model. The API key is read here, off the
+/// UI thread: the credential store may block.
+async fn foundry_turn(
+    mut turn: foundry::Request,
+    dir: PathBuf,
+    on_event: Box<dyn FnMut(Event) + Send>,
+    stop: oneshot::Receiver<()>,
+) -> anyhow::Result<cli::Outcome> {
+    let name = turn.deployment.endpoint.key_name();
+    let key = tokio::task::spawn_blocking(move || crate::secrets::load_token_in(&dir, &name));
+    let Some((key, _)) = key.await? else {
+        anyhow::bail!(
+            "No API key for this Azure Foundry endpoint. Set it in Settings → AI assistant."
+        );
+    };
+    turn.api_key = key;
+    foundry::run(turn, on_event, stop).await
 }
 
 #[cfg(test)]
@@ -616,6 +708,7 @@ mod tests {
             engine: Engine::Postgres,
             workdir: PathBuf::new(),
             session: None,
+            foundry: Default::default(),
         };
         let mut tab = crate::editor::Tab::new(1, "t".into(), Some(chat));
         tab.text = "SELECT 1".into();
@@ -663,6 +756,7 @@ mod tests {
                 engine: Engine::Postgres,
                 workdir: workdir.clone(),
                 session: None,
+                foundry: Default::default(),
             }),
             ..Default::default()
         };

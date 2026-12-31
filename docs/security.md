@@ -56,7 +56,7 @@ sqail ──TLS 1.3 + bearer token (+ optional client cert)──▶ sqail-servi
 | Crashes on hostile input | Lexers, splitters, completer, formatter and the NDJSON decoder are fuzzed | `cargo run --profile fuzz -p sqail-fuzz -- <secs>` (10 min: 13.2M inputs, 0 crashes; one real bug found and fixed; 2 min in every nightly and release build) |
 | Abandoned transactions holding locks | A transaction left open outside a session is rolled back and reported; idle sessions close (rollback); the UI asks before closing a tab or quitting with one open | `open_transaction_outside_session_is_rolled_back`, UI test |
 | EXPLAIN ANALYZE changing data | Runs inside a transaction that is always rolled back | engine matrix (`sum(price)` unchanged) |
-| The AI assistant changing data, or doing more than read | The CLI runs with no built-in tools (Claude Code `--tools ""` + `--strict-mcp-config` + `--setting-sources ""`; Grok `--tools search_tool,use_tool` + `--permission-mode dontAsk` + an allow list of sqail's tools, which also denies the user's other MCP servers). `run_query` accepts one `SELECT`/`WITH`/`VALUES` statement without writing, transaction-control, DDL or admin keywords, side-effect functions (bare, quoted or schema-qualified; `U&"…"` names are refused) or unterminated strings/comments; the service then refuses anything but a single statement (`single_statement`: Postgres parses it as a prepared statement, SQLite checks the prepared statement's tail, SQL Server is best effort); on Postgres every function the query calls must be non-volatile in the catalog (resolved by the server through a temporary view); and it runs in a transaction that is always rolled back (read-only on Postgres; lock timeout and no shared locks on SQL Server). `explain_query` passes the same check and asks the service for the estimated plan only (no `ANALYZE`), on Postgres inside a read-only transaction that is rolled back. The service token reaches `sqail mcp` through the environment, never arguments or files | `assistant::guard` tests (adversarial inputs per engine), `adversarial_queries_on_*_change_nothing`, `single_statement_check`, `mcp_tools_on_sql_server` (a forced `INSERT` is rolled back), `postgres_assistant_transactions_are_read_only`, `postgres_assistant_queries_call_only_non_volatile_functions`, `sql_server_assistant_queries_neither_block_nor_wait`, `explain_query_on_every_engine`, `assistant_panel_streams_an_answer_and_inserts_sql` |
+| The AI assistant changing data, or doing more than read | An Azure Foundry model is offered only sqail's tools, run in-process through the same checks. The CLIs run with no built-in tools (Claude Code `--tools ""` + `--strict-mcp-config` + `--setting-sources ""`; Grok `--tools search_tool,use_tool` + `--permission-mode dontAsk` + an allow list of sqail's tools, which also denies the user's other MCP servers). `run_query` accepts one `SELECT`/`WITH`/`VALUES` statement without writing, transaction-control, DDL or admin keywords, side-effect functions (bare, quoted or schema-qualified; `U&"…"` names are refused) or unterminated strings/comments; the service then refuses anything but a single statement (`single_statement`: Postgres parses it as a prepared statement, SQLite checks the prepared statement's tail, SQL Server is best effort); on Postgres every function the query calls must be non-volatile in the catalog (resolved by the server through a temporary view); and it runs in a transaction that is always rolled back (read-only on Postgres; lock timeout and no shared locks on SQL Server). `explain_query` passes the same check and asks the service for the estimated plan only (no `ANALYZE`), on Postgres inside a read-only transaction that is rolled back. The service token reaches `sqail mcp` through the environment, never arguments or files | `assistant::guard` tests (adversarial inputs per engine), `adversarial_queries_on_*_change_nothing`, `single_statement_check`, `mcp_tools_on_sql_server` (a forced `INSERT` is rolled back), `postgres_assistant_transactions_are_read_only`, `postgres_assistant_queries_call_only_non_volatile_functions`, `sql_server_assistant_queries_neither_block_nor_wait`, `explain_query_on_every_engine`, `assistant_panel_streams_an_answer_and_inserts_sql`, `a_deployment_without_the_responses_api_gets_chat_completions` (a `DELETE` is refused) |
 | Vulnerable or non-permissive dependencies | `cargo audit` and `cargo deny` (advisories, licences, sources) in the gate | `scripts/check.sh` |
 | Tampered or swapped downloads | Every release and nightly carries one `SHA256SUMS`, a GitHub build provenance attestation per file (signed through Sigstore by the workflow that built it) and CycloneDX SBOMs; the portal's `current.json` lists the same hashes | `gh attestation verify`, `sha256sum -c SHA256SUMS` (see below) |
 
@@ -103,7 +103,8 @@ the attestation is what catches a swapped one.
 
 * **The AI assistant sends data to its provider.** Questions, schema details
   and up to `assistant.max_rows` rows per assistant query go to Anthropic
-  (Claude Code) or xAI (Grok) under the user's own account. It uses the
+  (Claude Code) or xAI (Grok) under the user's own account, or to the user's
+  own Azure Foundry resource. It uses the
   user's service token, so it sees exactly what the user may see. On SQL
   Server a rolled-back transaction undoes writes but can't stop every side
   effect of a procedure; the statement check refuses `EXEC` for that reason,
@@ -181,6 +182,18 @@ the attestation is what catches a swapped one.
   `taskkill /T`, and an npm `claude.cmd` shim is started as `node cli.js`
   (not `cmd.exe`); quitting sqail mid-turn may end only the CLI process
   itself. The Windows behaviour is untested.
+
+* **Azure Foundry models** are called by sqail itself, over HTTPS only (plain
+  HTTP is accepted for a loopback address), without following redirects. The
+  API key is in the OS credential store, or `tokens.toml` (mode 0600 on
+  Linux) where there is none, under the endpoint it was entered for, so
+  changing the endpoint never sends it elsewhere. The one exception is a
+  Claude deployment entered with a `*.openai.azure.com` or
+  `*.cognitiveservices.azure.com` endpoint: it is called on the same
+  resource's `*.services.ai.azure.com` name. The model gets the same tools
+  and checks as the CLIs, run inside sqail. The conversation is in memory
+  only, and requests to the Responses API say `store: false`; what Azure
+  logs or keeps for abuse monitoring is up to the resource's settings.
 
 * **SQL Server read-only profiles** use `ApplicationIntent=ReadOnly`, which is
   only enforced on availability-group secondaries. Use a login with read-only

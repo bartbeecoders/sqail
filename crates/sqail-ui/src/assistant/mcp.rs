@@ -283,11 +283,7 @@ async fn handle<B: Backend>(backend: &B, max_rows: u64, msg: Value) -> Option<Va
         "tools/call" => {
             let name = params.get("name").and_then(Value::as_str).unwrap_or("");
             let args = params.get("arguments").cloned().unwrap_or(json!({}));
-            let (text, is_error) = match call_tool(backend, max_rows, name, &args).await {
-                Ok(text) => (text, false),
-                Err(e) => (format!("{e:#}"), true),
-            };
-            let text = capped(text);
+            let (text, is_error) = run_tool(backend, max_rows, name, &args).await;
             json!({ "content": [{ "type": "text", "text": text }], "isError": is_error })
         }
         other => return Some(error_reply(id, -32601, &format!("unknown method {other}"))),
@@ -318,7 +314,7 @@ pub fn engine_name(engine: Engine) -> &'static str {
     }
 }
 
-fn tool_definitions(max_rows: u64) -> Value {
+pub(super) fn tool_definitions(max_rows: u64) -> Value {
     json!([
         {
             "name": "list_schemas",
@@ -394,6 +390,20 @@ fn tool_definitions(max_rows: u64) -> Value {
             "annotations": { "readOnlyHint": true },
         },
     ])
+}
+
+/// Call a tool: its result for the model, and whether that is an error.
+pub(super) async fn run_tool<B: Backend>(
+    backend: &B,
+    max_rows: u64,
+    name: &str,
+    args: &Value,
+) -> (String, bool) {
+    let (text, is_error) = match call_tool(backend, max_rows, name, args).await {
+        Ok(text) => (text, false),
+        Err(e) => (format!("{e:#}"), true),
+    };
+    (capped(text), is_error)
 }
 
 async fn call_tool<B: Backend>(

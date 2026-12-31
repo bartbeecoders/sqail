@@ -75,7 +75,7 @@ export const FEATURES = [
     title: "Keyboard-first",
     headline: "Every action is one shortcut away.",
     description:
-      "Statement-aware Ctrl+Enter, schema-aware completion, a formatter, a command palette and quick open. Every key binding can be changed.",
+      "F5 runs the statement you are in. Schema-aware completion, a formatter, a command palette and quick open. Every key binding can be changed.",
   },
   {
     icon: "Palette",

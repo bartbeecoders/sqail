@@ -479,6 +479,20 @@ fn take(
     let i = h.state().active;
     h.state_mut().tabs[i].completion = None;
 
+    // --- the question before a dangerous statement --------------------------------
+    set_tab(
+        h,
+        "clean up",
+        "-- Remove cancelled orders\nDELETE FROM shop.orders\n-- WHERE status = 'cancelled'",
+    );
+    h.key_press(Key::F5);
+    wait(h, "the question", |h| {
+        h.query_by_label("Run anyway").is_some()
+    });
+    park_mouse(h);
+    shot(h, "confirm");
+    click(h, "Cancel");
+
     // --- editing: a changed cell, a pasted block, then the review ---------------
     set_tab(
         h,

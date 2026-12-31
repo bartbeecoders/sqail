@@ -2254,7 +2254,7 @@
       "name": "MIT"
     },
     "title": "sqail-service",
-    "version": "1.5.2"
+    "version": "1.5.3"
   },
   "openapi": "3.1.0",
   "paths": {

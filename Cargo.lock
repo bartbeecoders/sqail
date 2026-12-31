@@ -5117,7 +5117,7 @@ dependencies = [
 
 [[package]]
 name = "sqail-client"
-version = "1.5.2"
+version = "1.5.3"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -5140,7 +5140,7 @@ dependencies = [
 
 [[package]]
 name = "sqail-fuzz"
-version = "1.5.2"
+version = "1.5.3"
 dependencies = [
  "serde_json",
  "sqail-client",
@@ -5152,7 +5152,7 @@ dependencies = [
 
 [[package]]
 name = "sqail-proto"
-version = "1.5.2"
+version = "1.5.3"
 dependencies = [
  "chrono",
  "serde",
@@ -5163,7 +5163,7 @@ dependencies = [
 
 [[package]]
 name = "sqail-service"
-version = "1.5.2"
+version = "1.5.3"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -5213,7 +5213,7 @@ dependencies = [
 
 [[package]]
 name = "sqail-ui"
-version = "1.5.2"
+version = "1.5.3"
 dependencies = [
  "anyhow",
  "csv",

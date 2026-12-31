@@ -7,6 +7,8 @@ the Tauri app that came before it (0.x) lives in `sqail-legacy/`.
 
 ## Unreleased
 
+## 1.5.3 — 2026-12-31
+
 ### sqail
 
 - **Click anywhere on a tree row.** Selecting, opening, dragging and

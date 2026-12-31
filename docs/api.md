@@ -44,7 +44,7 @@ api $URL/v1/connections -d '{
   "params": {"engine": "postgres", "host": "db.internal", "port": 5432,
              "database": "shop", "user": "app", "ssl_mode": "verify-full"},
   "password": "…",
-  "read_only": false, "color": "#2e86de", "environment": "dev"
+  "read_only": false, "confirm_writes": false, "color": "#2e86de", "environment": "dev"
 }'
 ```
 
@@ -66,6 +66,10 @@ SQL Server `auth`:
 | `entra_interactive` | optional `user` (for display), `tenant` (default `organizations`) and `client_id` (default: Microsoft's SqlClient app) | a refresh token for that app, from a browser sign-in with scope `https://database.windows.net/.default offline_access`; the service stores its successors |
 | `entra_service_principal` | `tenant`, `client_id` | the client secret |
 | `entra_managed_identity` | optional `client_id` (a user-assigned identity) | nothing |
+
+`confirm_writes` is advice for clients: the editor asks before it runs anything
+that may write. The service doesn't enforce it. On `PUT`, leaving it out keeps
+the stored value.
 
 `password` is write-only. On `PUT`, leaving it out keeps the stored password,
 and `""` clears it. Responses report only `has_password`. A stored password

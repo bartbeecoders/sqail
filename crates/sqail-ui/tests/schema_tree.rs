@@ -71,6 +71,7 @@ fn env() -> Env {
                 password: None,
                 ssl_client_key: None,
                 read_only: false,
+                confirm_writes: None,
                 color: None,
                 environment: None,
                 folder: None,
@@ -410,6 +411,8 @@ fn ddl_in_the_editor_refreshes_the_tree() {
     let e = env();
     e.exec("CREATE TABLE people (id INTEGER PRIMARY KEY, name TEXT)");
     let mut h = app();
+    // `DROP TABLE` would ask first.
+    h.state_mut().settings.confirm_statements = false;
     h.get_by_label("small db").click();
     wait_label(&mut h, "⊞ people");
     let idx = h.state_mut().new_tab(Some(e.small));

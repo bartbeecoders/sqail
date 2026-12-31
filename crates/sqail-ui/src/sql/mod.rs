@@ -2,6 +2,7 @@
 
 pub mod alter;
 pub mod complete;
+pub mod confirm;
 pub mod ddl;
 pub mod drop;
 pub mod format;

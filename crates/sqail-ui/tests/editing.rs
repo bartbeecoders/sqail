@@ -57,6 +57,7 @@ impl Svc {
                 password: password.map(String::from),
                 ssl_client_key: None,
                 read_only: false,
+                confirm_writes: None,
                 color: None,
                 environment: None,
                 folder: None,

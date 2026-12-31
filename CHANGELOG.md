@@ -7,6 +7,8 @@ the Tauri app that came before it (0.x) lives in `sqail-legacy/`.
 
 ## Unreleased
 
+## 1.5.4 — 2026-12-31
+
 ### sqail
 
 - **Azure Foundry in the AI assistant.** Use a model you deployed in Azure

@@ -536,6 +536,10 @@
               "null"
             ]
           },
+          "confirm_writes": {
+            "description": "See [`ConnectionInput::confirm_writes`].",
+            "type": "boolean"
+          },
           "created_at": {
             "format": "date-time",
             "type": "string"
@@ -599,6 +603,13 @@
             "description": "UI accent colour, e.g. `#c0392b` for production.",
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "confirm_writes": {
+            "description": "The editor asks before it runs anything that may write. Advice for\nclients: the service does not enforce it. On update: `None` keeps the\nstored value, so a client that doesn't know the option can't clear it.",
+            "type": [
+              "boolean",
               "null"
             ]
           },

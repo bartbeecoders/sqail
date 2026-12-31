@@ -446,6 +446,7 @@ function editConnection(existing) {
     path: h('input', { value: p.path || '', placeholder: 'C:\\data\\app.db or /srv/data/app.db' }),
     create: h('input', { type: 'checkbox', checked: p.create }),
     readOnly: h('input', { type: 'checkbox', checked: existing && existing.read_only }),
+    confirmWrites: h('input', { type: 'checkbox', checked: existing && existing.confirm_writes }),
     environment: h('input', { value: (existing && existing.environment) || '', placeholder: 'dev, test, prod…' }),
     color: h('input', { value: (existing && existing.color) || '', placeholder: '#c0392b' }),
     folder: h('input', { value: (existing && existing.folder) || '' }),
@@ -568,7 +569,8 @@ function editConnection(existing) {
       if (f.instance.value.trim()) params.instance = f.instance.value.trim();
       if (f.database.value.trim()) params.database = f.database.value.trim();
     }
-    const body = { name: f.name.value.trim(), params, read_only: f.readOnly.checked };
+    const body = { name: f.name.value.trim(), params, read_only: f.readOnly.checked,
+      confirm_writes: f.confirmWrites.checked };
     for (const k of ['environment', 'color', 'folder']) {
       if (f[k].value.trim()) body[k] = f[k].value.trim();
     }
@@ -646,6 +648,7 @@ function editConnection(existing) {
       field('Colour', f.color, 'e.g. #c0392b to mark production.'),
       field('Folder', f.folder)),
     check('Read-only', f.readOnly, '"read" tokens may only query read-only connections. Use a database login without write rights for real protection.'),
+    check('Confirm writes', f.confirmWrites, 'The sqail editor asks before it runs anything that may write, and tints its toolbar.'),
     result,
   ], [
     h('button', { type: 'button', onclick: (e) => test(e.target) }, 'Test'),

@@ -96,6 +96,7 @@ fn record<'a>(
     input: &'a ConnectionInput,
     secret: Option<&'a str>,
     ssl_key: Option<&'a str>,
+    confirm_writes: bool,
 ) -> ConnectionRecord<'a> {
     ConnectionRecord {
         name: input.name.trim(),
@@ -103,6 +104,7 @@ fn record<'a>(
         secret,
         ssl_key,
         read_only: input.read_only,
+        confirm_writes,
         color: input.color.as_deref(),
         environment: input.environment.as_deref(),
         folder: input.folder.as_deref(),
@@ -136,10 +138,12 @@ pub async fn create(
             .filter(|s| secret_fits(&input.params, &s.info.params))
             .and_then(|s| s.secret),
     };
-    let id =
-        state
-            .store
-            .connection_insert(&record(&input, secret.as_deref(), ssl.stored.as_deref()))?;
+    let id = state.store.connection_insert(&record(
+        &input,
+        secret.as_deref(),
+        ssl.stored.as_deref(),
+        input.confirm_writes.unwrap_or(false),
+    ))?;
     audit(&state, &p, "connection.create", id, &input.name);
     Ok((StatusCode::CREATED, Json(load_connection(&state, id)?.info)))
 }
@@ -168,7 +172,12 @@ pub async fn update(
     };
     state.store.connection_update(
         id,
-        &record(&input, secret.as_deref(), ssl.stored.as_deref()),
+        &record(
+            &input,
+            secret.as_deref(),
+            ssl.stored.as_deref(),
+            input.confirm_writes.unwrap_or(existing.info.confirm_writes),
+        ),
     )?;
     state.pools.invalidate(id);
     audit(&state, &p, "connection.update", id, &input.name);

@@ -188,7 +188,7 @@ fn check(cond: bool, what: &str) {
 
 /// All targets for one input. Panics on a bug.
 fn run_targets(rng: &mut Rng, s: &str) {
-    use sqail_ui::sql::{complete, format, highlight, lex, statements};
+    use sqail_ui::sql::{complete, confirm, format, highlight, lex, statements};
     let engines = [
         None,
         Some(Engine::Postgres),
@@ -250,6 +250,12 @@ fn run_targets(rng: &mut Rng, s: &str) {
             }
             let _ = sqail_ui::editing::source_table(s, e);
             let _ = sqail_ui::assistant::guard::check_read_only(s, e);
+            for f in confirm::check(s, e, true) {
+                check(
+                    s.get(f.range).is_some_and(|t| !t.is_empty()),
+                    "finding range",
+                );
+            }
         }
         let style = format::Style {
             uppercase: true,

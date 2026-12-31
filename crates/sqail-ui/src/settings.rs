@@ -20,6 +20,9 @@ pub struct Settings {
     /// Ask before closing a tab with unsaved changes. Tabs with an open
     /// transaction always ask.
     pub confirm_close_tab: bool,
+    /// Ask before running `UPDATE` or `DELETE` without `WHERE`, `TRUNCATE` and
+    /// `DROP`, and before any write on connections with *Confirm writes*.
+    pub confirm_statements: bool,
     /// Show pinned tabs on a row of their own, above the other tabs.
     pub pinned_tabs_row: bool,
     /// Row cap per result set requested from the service.
@@ -119,6 +122,7 @@ impl Default for Settings {
             editor_font_size: 14.0,
             ui_scale: 1.0,
             confirm_close_tab: true,
+            confirm_statements: true,
             pinned_tabs_row: true,
             max_rows: 100_000,
             multiline_rows: false,
@@ -299,6 +303,7 @@ mod tests {
         let old: Settings = toml::from_str("theme = \"light\"\nmax_rows = 10").unwrap();
         assert_eq!(old.theme, ThemePref::Light);
         assert!(old.confirm_close_tab);
+        assert!(old.confirm_statements);
         assert_eq!(old.ui_scale, 1.0);
     }
 

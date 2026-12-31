@@ -627,7 +627,7 @@ fn cli_answers_with_sqail_tools() {
         program: None,
         model: match provider {
             Provider::ClaudeCode => Some("haiku".into()),
-            Provider::Grok => None,
+            Provider::Grok | Provider::AzureFoundry => None,
         },
         instructions: "You are a SQL assistant for a SQL Server database. Use the sqail tools (list_tables, describe_table, run_query) to answer.".into(),
         prompt: "How many rows does sales.big_orders have? Use run_query, then answer with just the number.".into(),

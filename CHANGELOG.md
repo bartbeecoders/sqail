@@ -7,6 +7,14 @@ the Tauri app that came before it (0.x) lives in `sqail-legacy/`.
 
 ## Unreleased
 
+### sqail
+
+- **Azure Foundry in the AI assistant.** Use a model you deployed in Azure
+  Foundry with its endpoint, deployment name and API key: OpenAI models,
+  Claude, and others that can call tools. The key is kept in the OS credential
+  store. Set it up in Settings → AI assistant, which now shows only the chosen
+  provider's settings.
+
 ## 1.5.3 — 2026-12-31
 
 ### sqail

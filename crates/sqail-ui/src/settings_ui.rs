@@ -7,8 +7,11 @@ use std::path::PathBuf;
 use egui::{Id, Modal, RichText};
 
 use crate::app::SqailApp;
+use crate::assistant::AssistantSettings;
 use crate::assistant::cli::Provider;
+use crate::assistant::foundry::Endpoint;
 use crate::dialogs::Dialog;
+use crate::secrets::{self, Store};
 use crate::settings::{Settings, ThemePref};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -47,6 +50,108 @@ impl Section {
 #[derive(Default)]
 pub struct SettingsPage {
     pub section: Section,
+    /// The API key being typed; stored keys are never shown.
+    key_input: String,
+    /// What the credential store said about which key.
+    key: Option<(String, KeyState)>,
+    key_action: Option<KeyAction>,
+    /// The endpoint is being typed: don't ask the store about every letter.
+    editing_endpoint: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KeyState {
+    Checking,
+    Missing,
+    Saved(Store),
+    Failed(String),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum KeyAction {
+    Save,
+    Remove,
+}
+
+impl SettingsPage {
+    /// Open on the assistant's settings.
+    pub fn assistant() -> Self {
+        Self {
+            section: Section::Assistant,
+            ..Default::default()
+        }
+    }
+
+    /// The credential store's answer about the key `name`.
+    pub fn key_state(&mut self, name: String, state: KeyState) {
+        // Not about an endpoint that was changed since.
+        if self.key.as_ref().is_some_and(|(n, _)| *n == name) {
+            self.key = Some((name, state));
+        }
+    }
+
+    /// Look up, save or remove the API key of the endpoint in `s`, on the
+    /// worker: the credential store may block.
+    fn sync_key(&mut self, s: &AssistantSettings, worker: &crate::worker::Worker, closing: bool) {
+        let mut action = self.key_action.take();
+        // Everything else applies right away, so a typed key does too.
+        if closing && !self.key_input.trim().is_empty() {
+            action = Some(KeyAction::Save);
+        }
+        let Some(name) = key_name(s) else {
+            if !self.editing_endpoint {
+                self.key = None;
+            }
+            return;
+        };
+        if action.is_none()
+            && (closing
+                || self.section != Section::Assistant
+                || self.editing_endpoint
+                || self.key.as_ref().is_some_and(|(n, _)| *n == name))
+        {
+            return;
+        }
+        self.key = Some((name.clone(), KeyState::Checking));
+        let key = match action {
+            Some(KeyAction::Save) => std::mem::take(&mut self.key_input).trim().to_string(),
+            _ => String::new(),
+        };
+        let dir = crate::settings::config_dir();
+        worker.run(async move {
+            let lookup = name.clone();
+            let state = tokio::task::spawn_blocking(move || match action {
+                Some(KeyAction::Save) => match secrets::save_token_in(&dir, &lookup, &key) {
+                    Ok(store) => KeyState::Saved(store),
+                    Err(e) => KeyState::Failed(e.to_string()),
+                },
+                Some(KeyAction::Remove) => {
+                    secrets::delete_token_in(&dir, &lookup);
+                    // Still there if the store refused.
+                    match secrets::load_token_in(&dir, &lookup) {
+                        Some((_, store)) => KeyState::Saved(store),
+                        None => KeyState::Missing,
+                    }
+                }
+                None => match secrets::load_token_in(&dir, &lookup) {
+                    Some((_, store)) => KeyState::Saved(store),
+                    None => KeyState::Missing,
+                },
+            })
+            .await
+            .unwrap_or_else(|e| KeyState::Failed(e.to_string()));
+            crate::app::Msg::AssistantKey { name, state }
+        });
+    }
+}
+
+/// The credential store entry for the Azure Foundry endpoint in `s`.
+fn key_name(s: &AssistantSettings) -> Option<String> {
+    if s.provider != Provider::AzureFoundry {
+        return None;
+    }
+    let endpoint = Endpoint::parse(s.foundry_endpoint.as_deref()?).ok()?;
+    Some(endpoint.key_name())
 }
 
 const SCALES: [f32; 8] = [0.75, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0];
@@ -82,7 +187,7 @@ pub fn show(ctx: &egui::Context, app: &mut SqailApp) {
                     egui::Grid::new(("settings", page.section))
                         .num_columns(2)
                         .spacing([16.0, 10.0])
-                        .show(ui, |ui| section(ui, page.section, &mut app.settings));
+                        .show(ui, |ui| section(ui, page, &mut app.settings));
                 });
         });
         ui.separator();
@@ -98,6 +203,7 @@ pub fn show(ctx: &egui::Context, app: &mut SqailApp) {
     if resp.should_close() {
         close = true;
     }
+    page.sync_key(&app.settings.assistant, &app.worker, close);
     if app.settings != before {
         let ctx = ctx.clone();
         let (theme, scale) = (app.settings.theme, app.settings.ui_scale);
@@ -127,8 +233,8 @@ fn row(ui: &mut egui::Ui, label: &str, hint: &str, add: impl FnOnce(&mut egui::U
     ui.end_row();
 }
 
-fn section(ui: &mut egui::Ui, section: Section, s: &mut Settings) {
-    match section {
+fn section(ui: &mut egui::Ui, page: &mut SettingsPage, s: &mut Settings) {
+    match page.section {
         Section::Appearance => {
             row(
                 ui,
@@ -290,33 +396,40 @@ fn section(ui: &mut egui::Ui, section: Section, s: &mut Settings) {
                     .response
                     .labelled_by(label);
             });
-            row(
-                ui,
-                "Claude Code model",
-                "Empty: the CLI's default.",
-                |ui, label| {
-                    optional_text(ui, label, &mut a.claude_model, "e.g. sonnet");
-                },
-            );
-            row(
-                ui,
-                "Grok model",
-                "Empty: the CLI's default.",
-                |ui, label| {
-                    optional_text(ui, label, &mut a.grok_model, "");
-                },
-            );
-            row(
-                ui,
-                "claude program",
-                "Empty: found on PATH.",
-                |ui, label| {
-                    optional_path(ui, label, &mut a.claude_path);
-                },
-            );
-            row(ui, "grok program", "Empty: found on PATH.", |ui, label| {
-                optional_path(ui, label, &mut a.grok_path);
-            });
+            match a.provider {
+                Provider::ClaudeCode => {
+                    row(
+                        ui,
+                        "Claude Code model",
+                        "Empty: the CLI's default.",
+                        |ui, label| {
+                            optional_text(ui, label, &mut a.claude_model, "e.g. sonnet");
+                        },
+                    );
+                    row(
+                        ui,
+                        "claude program",
+                        "Empty: found on PATH.",
+                        |ui, label| {
+                            optional_path(ui, label, &mut a.claude_path);
+                        },
+                    );
+                }
+                Provider::Grok => {
+                    row(
+                        ui,
+                        "Grok model",
+                        "Empty: the CLI's default.",
+                        |ui, label| {
+                            optional_text(ui, label, &mut a.grok_model, "");
+                        },
+                    );
+                    row(ui, "grok program", "Empty: found on PATH.", |ui, label| {
+                        optional_path(ui, label, &mut a.grok_path);
+                    });
+                }
+                Provider::AzureFoundry => foundry(ui, page, a),
+            }
             row(
                 ui,
                 "Rows shown to the model",
@@ -339,25 +452,107 @@ fn section(ui: &mut egui::Ui, section: Section, s: &mut Settings) {
     }
 }
 
+/// The rows for Azure Foundry.
+fn foundry(ui: &mut egui::Ui, page: &mut SettingsPage, a: &mut AssistantSettings) {
+    row(
+        ui,
+        "Endpoint",
+        "From the Foundry portal: the resource's or project's endpoint, or a deployment's \
+         Target URI.",
+        |ui, label| {
+            let field = optional_text(
+                ui,
+                label,
+                &mut a.foundry_endpoint,
+                "https://….services.ai.azure.com",
+            );
+            page.editing_endpoint = field.has_focus();
+            if let Some(Err(e)) = a.foundry_endpoint.as_deref().map(Endpoint::parse)
+                && !page.editing_endpoint
+            {
+                ui.colored_label(ui.visuals().error_fg_color, e);
+            }
+        },
+    );
+    row(
+        ui,
+        "Deployment",
+        "The name you gave the deployment, which can differ from the model's. A new chat uses \
+         a change here.",
+        |ui, label| {
+            optional_text(ui, label, &mut a.foundry_deployment, "e.g. gpt-6.2-sol");
+        },
+    );
+    let ready = key_name(a).is_some();
+    row(
+        ui,
+        "API key",
+        "Used for this endpoint only. A saved key is not shown again.",
+        |ui, label| {
+            ui.horizontal(|ui| {
+                let field = ui
+                    .add(
+                        egui::TextEdit::singleline(&mut page.key_input)
+                            .password(true)
+                            .desired_width(260.0),
+                    )
+                    .labelled_by(label);
+                let typed = !page.key_input.trim().is_empty();
+                let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                let save = ui
+                    .add_enabled(ready && typed, egui::Button::new("Save key"))
+                    .on_disabled_hover_text("Enter the endpoint and a key first");
+                if save.clicked() || (enter && ready && typed) {
+                    page.key_action = Some(KeyAction::Save);
+                }
+            });
+            let state = page.key.as_ref().map(|(_, s)| s).filter(|_| ready);
+            ui.horizontal(|ui| match state {
+                None => {}
+                Some(KeyState::Checking) => {
+                    ui.spinner();
+                }
+                Some(KeyState::Missing) => {
+                    ui.label("No key saved for this endpoint.");
+                }
+                Some(KeyState::Saved(store)) => {
+                    ui.label(format!("✔ Saved: {}", store.describe()));
+                    if ui.small_button("Remove key").clicked() {
+                        page.key_action = Some(KeyAction::Remove);
+                    }
+                }
+                Some(KeyState::Failed(e)) => {
+                    ui.colored_label(ui.visuals().error_fg_color, e);
+                }
+            });
+        },
+    );
+}
+
 fn percent(f: f32) -> String {
     format!("{:.0} %", f * 100.0)
 }
 
 /// A text field for an optional string; empty means `None`.
-fn optional_text(ui: &mut egui::Ui, label: Id, value: &mut Option<String>, hint: &str) {
+fn optional_text(
+    ui: &mut egui::Ui,
+    label: Id,
+    value: &mut Option<String>,
+    hint: &str,
+) -> egui::Response {
     let mut text = value.clone().unwrap_or_default();
-    if ui
+    let field = ui
         .add(
             egui::TextEdit::singleline(&mut text)
                 .hint_text(hint)
                 .desired_width(260.0),
         )
-        .labelled_by(label)
-        .changed()
-    {
+        .labelled_by(label);
+    if field.changed() {
         let t = text.trim();
         *value = (!t.is_empty()).then(|| t.to_string());
     }
+    field
 }
 
 fn optional_path(ui: &mut egui::Ui, label: Id, value: &mut Option<PathBuf>) {

@@ -210,6 +210,11 @@ pub enum Msg {
         run: u64,
         update: crate::assistant::Update,
     },
+    /// Whether the credential store has the assistant's API key `name`.
+    AssistantKey {
+        name: String,
+        state: crate::settings_ui::KeyState,
+    },
     ImportPicked {
         conn: Uuid,
         schema: String,
@@ -1401,6 +1406,17 @@ impl SqailApp {
             },
             Msg::Notice { text, error } => self.notify(text, error),
             Msg::Assistant { run, update } => self.assistant_update(run, update),
+            Msg::AssistantKey { name, state } => {
+                use crate::settings_ui::KeyState;
+                match (&mut self.dialog, state) {
+                    (Dialog::Settings(page), state) => page.key_state(name, state),
+                    // Saved on closing the window.
+                    (_, KeyState::Failed(e)) => {
+                        self.notify(format!("Could not save the API key: {e}"), true)
+                    }
+                    _ => {}
+                }
+            }
             Msg::ImportPicked {
                 conn,
                 schema,

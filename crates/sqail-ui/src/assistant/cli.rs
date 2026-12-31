@@ -18,30 +18,27 @@ pub enum Provider {
     #[default]
     ClaudeCode,
     Grok,
+    /// Called directly, without a CLI: see [`super::foundry`].
+    AzureFoundry,
 }
 
 impl Provider {
-    pub const ALL: [Provider; 2] = [Provider::ClaudeCode, Provider::Grok];
+    pub const ALL: [Provider; 3] = [Provider::ClaudeCode, Provider::Grok, Provider::AzureFoundry];
 
     pub fn label(self) -> &'static str {
         match self {
             Provider::ClaudeCode => "Claude Code",
             Provider::Grok => "Grok",
+            Provider::AzureFoundry => "Azure Foundry",
         }
     }
 
-    fn program(self) -> &'static str {
+    /// The CLI, and the setting that overrides where it is.
+    fn program(self) -> Option<(&'static str, &'static str)> {
         match self {
-            Provider::ClaudeCode => "claude",
-            Provider::Grok => "grok",
-        }
-    }
-
-    /// The setting that overrides where the CLI is, for error messages.
-    pub fn path_setting(self) -> &'static str {
-        match self {
-            Provider::ClaudeCode => "assistant.claude_path",
-            Provider::Grok => "assistant.grok_path",
+            Provider::ClaudeCode => Some(("claude", "assistant.claude_path")),
+            Provider::Grok => Some(("grok", "assistant.grok_path")),
+            Provider::AzureFoundry => None,
         }
     }
 }
@@ -101,14 +98,15 @@ pub async fn run(
     mut on_event: impl FnMut(Event),
     mut stop: oneshot::Receiver<()>,
 ) -> Result<Outcome> {
+    let Some((name, setting)) = req.provider.program() else {
+        bail!("{} has no command-line tool.", req.provider.label());
+    };
     let program = match &req.program {
         Some(p) => p.clone(),
-        None => find_program(req.provider.program()).ok_or_else(|| {
+        None => find_program(name).ok_or_else(|| {
             anyhow!(
-                "{} (`{}`) was not found on PATH. Install it, or set {} in settings.toml.",
+                "{} (`{name}`) was not found on PATH. Install it, or set {setting} in settings.toml.",
                 req.provider.label(),
-                req.provider.program(),
-                req.provider.path_setting()
             )
         })?,
     };
@@ -276,7 +274,7 @@ fn shows_something(ev: &Event) -> bool {
     }
 }
 
-fn minutes(d: Duration) -> String {
+pub(super) fn minutes(d: Duration) -> String {
     match d.as_secs() {
         s if s < 120 => format!("{s} seconds"),
         s => format!("{} minutes", s / 60),
@@ -459,6 +457,7 @@ fn arguments(req: &Request) -> Result<(Vec<String>, Option<String>)> {
             }
             (args, None)
         }
+        Provider::AzureFoundry => bail!("{} has no command-line tool.", req.provider.label()),
     })
 }
 
@@ -579,7 +578,7 @@ fn cli_env(provider: Provider) -> Vec<(&'static str, &'static str)> {
         // `--setting-sources ""` leaves out the user's settings, but not the
         // auto-memory of the working directory.
         Provider::ClaudeCode => vec![("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1")],
-        Provider::Grok => Vec::new(),
+        Provider::Grok | Provider::AzureFoundry => Vec::new(),
     }
 }
 
@@ -905,7 +904,18 @@ mod tests {
     fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
         let path = dir.join(name);
-        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        // Written by another process: a child that another test starts at that
+        // moment would inherit our open file, and running the script would
+        // fail with "Text file busy".
+        let mut sh = std::process::Command::new("sh")
+            .args(["-c", "cat > \"$1\"", "sh"])
+            .arg(&path)
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let text = format!("#!/bin/sh\n{body}\n");
+        std::io::Write::write_all(&mut sh.stdin.take().unwrap(), text.as_bytes()).unwrap();
+        assert!(sh.wait().unwrap().success());
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         path
     }

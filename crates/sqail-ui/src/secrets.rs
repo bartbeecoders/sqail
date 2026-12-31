@@ -1,4 +1,5 @@
-//! Service API tokens live in the OS credential store (Secret Service on
+//! Service API tokens and the assistant's API keys (named after where they
+//! are sent, see `assistant::foundry::Endpoint::key_name`) live in the OS credential store (Secret Service on
 //! Linux, Credential Manager on Windows). When none is available they fall
 //! back to `tokens.toml` in the config dir, readable only by the user.
 //!

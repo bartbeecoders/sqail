@@ -670,16 +670,37 @@ Good to know:
 ## AI assistant
 
 The assistant answers questions about your data and writes queries, using
-**Claude Code** or **Grok**, the command-line tools you already have. It runs
-the CLI in the background with sqail's own tools, so it can look at the
-schema and the data of the connection you're working on instead of guessing.
+**Claude Code** or **Grok**, the command-line tools you already have, or a
+model you deployed in **Azure Foundry**. It gets sqail's own tools, so it can
+look at the schema and the data of the connection you're working on instead
+of guessing.
 
-**Set up:** install [Claude Code](https://claude.com/claude-code) (`claude`)
+**Set up Claude Code or Grok:** install [Claude Code](https://claude.com/claude-code) (`claude`)
 or the Grok CLI (`grok`) and sign in once in a terminal. sqail finds them on
-`PATH`. Nothing else is needed; sqail does not hold an API key.
+`PATH`. Nothing else is needed; sqail does not hold an API key for them.
+
+**Set up Azure Foundry:** choose *Azure Foundry* in the assistant, press
+**Set up…** (or open *Settings → AI assistant*) and fill in:
+
+* **Endpoint:** the resource's or project's endpoint, or a deployment's
+  *Target URI*, from the Foundry portal. sqail needs only the resource's
+  address and drops the rest, e.g. `https://my-resource.services.ai.azure.com`.
+* **Deployment:** the name you gave the deployment, which can differ from the
+  model's.
+* **API key:** a key of that resource. It is kept in the OS credential store
+  (or, where there is none, in `tokens.toml`, readable only by you), not in
+  `settings.toml`, and used for that endpoint only.
+
+The model must support tool calls (function calling). sqail calls it through
+the Responses API, or Chat Completions if the deployment doesn't support
+that; Claude deployments go through the Messages API. sqail recognizes those
+by *claude* in the deployment name; for one with another name, use its Target
+URI (with `/anthropic/` in it) as the endpoint. Signing in with Microsoft
+Entra ID is not supported, only API keys. Azure bills your subscription for
+the tokens used.
 
 **Use:** press **Ctrl+Shift+A** (or *View → Expand / collapse the AI assistant*),
-pick Claude Code or Grok, and ask, for example *"Which customers ordered the
+pick a provider, and ask, for example *"Which customers ordered the
 most last quarter?"* or *"Why is the query in my editor slow?"*. The answer
 streams in. Each query it proposes gets **Insert** (at the cursor in the
 editor), **New tab** and **Copy** buttons. Follow-up questions continue the
@@ -735,7 +756,7 @@ where the database allows it, else `READ UNCOMMITTED`, which can show
 changes another session hasn't committed yet) and give up after waiting five
 seconds for a lock, so they don't hold up other users. For the strongest
 guarantee, point the assistant at a connection whose login can only read
-(see [security](security.md)). The CLI gets no other tools: no shell, no files, no web.
+(see [security](security.md)). The assistant gets no other tools: no shell, no files, no web.
 When you ask for changes, it writes the SQL for you to review and run
 yourself.
 
@@ -748,9 +769,10 @@ allowed to share with them.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `provider` | `"claude_code"` | or `"grok"` |
+| `provider` | `"claude_code"` | or `"grok"`, `"azure_foundry"` |
 | `claude_path`, `grok_path` | found on `PATH` | Full path to the CLI |
 | `claude_model`, `grok_model` | the CLI's default | e.g. `"sonnet"` |
+| `foundry_endpoint`, `foundry_deployment` | none | Azure Foundry's endpoint and deployment name; the API key is not in this file |
 | `max_rows` | `100` | Most rows one assistant query returns to the model (1–1,000) |
 
 On Windows, sqail starts what npm's `.cmd` shims run (the native `grok.exe`
@@ -762,7 +784,9 @@ settings, hooks, plugins, skills, CLAUDE.md files or memory (your sign-in
 still works). Your question goes to Claude Code on stdin and to Grok in a
 file only you can read, not on the command line. **New chat** and quitting
 sqail delete the conversation, including the transcript the CLI keeps (see
-[security](security.md) for the details and what stays).
+[security](security.md) for the details and what stays). A conversation with
+an Azure Foundry model is only in sqail's memory; it keeps the endpoint and
+deployment it started with until **New chat**.
 
 **When a turn fails** the conversation shows why, in red:
 

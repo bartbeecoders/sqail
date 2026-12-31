@@ -5225,6 +5225,7 @@ dependencies = [
  "futures",
  "image",
  "keyring-core",
+ "reqwest",
  "rfd",
  "rust_xlsxwriter",
  "serde",

@@ -347,9 +347,10 @@ Windows), for example `"query.run" = "Ctrl+R"`.
   file.
 * **✎ Edit data** edits a single-table result in place and applies the
   changes in one transaction.
-* **AI assistant:** ask Claude Code or Grok (your own CLI and account)
-  about the data, or for a query. It explores the connection with
-  read-only tools and proposes SQL you can insert or open in a new tab.
+* **AI assistant:** ask Claude Code or Grok (your own CLI and account), or a
+  model in your Azure Foundry resource, about the data or for a query. It
+  explores the connection with read-only tools and proposes SQL you can
+  insert or open in a new tab.
   See the [user guide](docs/user-guide.md#ai-assistant).
 * **Sidebar:** right-click a table for *SELECT top 100*, *Import CSV…* or
   *Script CREATE*, or drag it into the editor. History and snippets are

@@ -1,5 +1,6 @@
 //! The application: state, message handling, layout and shortcuts.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -32,8 +33,76 @@ enum TabEvent {
     Pin(usize, bool),
     New,
     ToggleRow,
+    StartRename(usize),
+    /// The rename of the tab with this id ended, with the new name unless it
+    /// was cancelled.
+    Renamed(u64, Option<String>),
     /// A schema object from the sidebar was dropped on the strip.
     Drop(std::sync::Arc<SqlDrop>),
+}
+
+/// What the tab strip works with while it is drawn.
+struct TabStrip {
+    events: Vec<TabEvent>,
+    rename: Option<TabRename>,
+    /// Scroll the active tab into view.
+    reveal: bool,
+}
+
+/// A tab being renamed in place.
+struct TabRename {
+    /// The tab's id.
+    tab: u64,
+    text: String,
+    /// Focus the field and select its text on the next frame.
+    focus: bool,
+}
+
+/// The rename field in a tab. Enter or clicking elsewhere saves, Esc cancels:
+/// returns the new name (`None` when cancelled) once it is done.
+fn tab_rename_field(ui: &mut egui::Ui, r: &mut TabRename, max: f32) -> Option<Option<String>> {
+    let id = egui::Id::unique("tab_rename");
+    let mut out = egui::TextEdit::singleline(&mut r.text)
+        .id(id)
+        .desired_width(180.0f32.min(max - 100.0).max(60.0))
+        .show(ui);
+    if r.focus {
+        r.focus = false;
+        out.response.request_focus();
+        let all = egui::text::CCursorRange::two(
+            egui::text::CCursor::new(0),
+            egui::text::CCursor::new(r.text.chars().count()),
+        );
+        out.state.cursor.set_char_range(Some(all));
+        out.state.store(ui.ctx(), id);
+        return None;
+    }
+    if !out.response.lost_focus() {
+        return None;
+    }
+    if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+        return Some(None);
+    }
+    Some(Some(r.text.clone()))
+}
+
+/// Break items of these widths, `gap` apart, into rows of at most `avail`.
+/// An item wider than that gets a row of its own.
+fn wrap_rows(widths: &[f32], avail: f32, gap: f32) -> Vec<std::ops::Range<usize>> {
+    let mut rows = Vec::new();
+    let (mut start, mut x) = (0, 0.0);
+    for (i, w) in widths.iter().enumerate() {
+        // Half a point of slack for rounding.
+        if i > start && x + w > avail + 0.5 {
+            rows.push(start..i);
+            (start, x) = (i, 0.0);
+        }
+        x += w + gap;
+    }
+    if start < widths.len() {
+        rows.push(start..widths.len());
+    }
+    rows
 }
 
 /// Width of a collapsed side panel.
@@ -248,6 +317,9 @@ pub struct SqailApp {
     /// a text field. egui drops a text field's focus on Esc before the frame
     /// runs, so shortcuts look at this instead.
     focus_seen: (Option<egui::Id>, bool),
+    tab_rename: Option<TabRename>,
+    /// The tab last scrolled into view in the tab strip.
+    revealed_tab: Option<u64>,
 }
 
 impl SqailApp {
@@ -298,6 +370,8 @@ impl SqailApp {
             omarchy_seen: theme::omarchy_stamp(),
             theme_checked: Instant::now(),
             focus_seen: (None, false),
+            tab_rename: None,
+            revealed_tab: None,
             settings,
         };
         let workspace_error = app.restore_workspace();
@@ -568,6 +642,17 @@ impl SqailApp {
         let at = self.tabs.iter().filter(|t| t.pinned).count();
         self.tabs.insert(at, tab);
         self.active = self.tab_index(active).unwrap_or(0);
+    }
+
+    /// Edit the name of tab `idx` in the tab strip.
+    pub fn start_tab_rename(&mut self, idx: usize) {
+        if let Some(t) = self.tabs.get(idx) {
+            self.tab_rename = Some(TabRename {
+                tab: t.id,
+                text: t.title.clone(),
+                focus: true,
+            });
+        }
     }
 
     pub fn workspace(&self) -> crate::local::Workspace {
@@ -1848,7 +1933,12 @@ impl SqailApp {
         let tab = &self.tabs[idx];
         let (id, text, format) = (tab.id, tab.text.clone(), tab.format);
         let known = tab.path.clone().filter(|_| !save_as);
-        let suggested = format!("{}.sql", tab.title.trim_end_matches(".sql"));
+        // A tab can have any name; a file can't.
+        let name = tab
+            .title
+            .trim_end_matches(".sql")
+            .replace(|c: char| c.is_control() || r#"/\:*?"<>|"#.contains(c), "_");
+        let suggested = format!("{name}.sql");
         self.worker.run(async move {
             let path = match known {
                 Some(p) => p,
@@ -1997,6 +2087,7 @@ impl SqailApp {
                     self.set_pinned(idx, !t.pinned);
                 }
             }
+            Command::RenameTab => self.start_tab_rename(idx),
             Command::ShowConnections => self.show_sidebar(crate::sidebar::View::Connections),
             Command::ShowHistory => self.show_sidebar(crate::sidebar::View::History),
             Command::ShowSnippets => self.show_sidebar(crate::sidebar::View::Snippets),
@@ -2164,6 +2255,7 @@ impl SqailApp {
                     Command::SaveAs,
                     Command::CloseTab,
                     Command::TogglePinTab,
+                    Command::RenameTab,
                 ] {
                     self.menu_item(ui, c);
                 }
@@ -2386,7 +2478,16 @@ impl SqailApp {
     }
 
     fn tab_strip(&mut self, ui: &mut egui::Ui) {
-        let mut events = Vec::new();
+        // Bring the active tab into view when another one becomes active.
+        let active = self.tabs.get(self.active).map(|t| t.id);
+        let mut state = TabStrip {
+            events: Vec::new(),
+            rename: self
+                .tab_rename
+                .take()
+                .filter(|r| self.tab_index(r.tab).is_some()),
+            reveal: self.revealed_tab != active,
+        };
         let pinned = self.tabs.iter().filter(|t| t.pinned).count();
         let strip = ui
             .scope(|ui| {
@@ -2397,12 +2498,12 @@ impl SqailApp {
                         .inner_margin(egui::Margin::symmetric(4, 3))
                         .corner_radius(4)
                         .show(ui, |ui| {
-                            self.tab_row(ui, "pinned_strip", 0..pinned, false, &mut events);
+                            self.tab_rows(ui, "pinned_strip", 0..pinned, false, &mut state);
                         });
                     ui.separator();
-                    self.tab_row(ui, "tab_strip", pinned..self.tabs.len(), true, &mut events);
+                    self.tab_rows(ui, "tab_strip", pinned..self.tabs.len(), true, &mut state);
                 } else {
-                    self.tab_row(ui, "tab_strip", 0..self.tabs.len(), true, &mut events);
+                    self.tab_rows(ui, "tab_strip", 0..self.tabs.len(), true, &mut state);
                 }
             })
             .response;
@@ -2420,9 +2521,14 @@ impl SqailApp {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Copy);
         }
         if let Some(d) = strip.dnd_release_payload::<SqlDrop>() {
-            events.push(TabEvent::Drop(d));
+            state.events.push(TabEvent::Drop(d));
         }
-        for e in events {
+        self.tab_rename = state.rename;
+        // Not from a layout that is about to be redone: rows still move.
+        if !ui.ctx().will_discard() {
+            self.revealed_tab = active;
+        }
+        for e in state.events {
             match e {
                 TabEvent::Select(i) => self.active = i,
                 TabEvent::Close(i) => self.request_close_tab(i),
@@ -2434,6 +2540,18 @@ impl SqailApp {
                              give pinned tabs their own row.",
                             false,
                         );
+                    }
+                }
+                TabEvent::StartRename(i) => self.start_tab_rename(i),
+                TabEvent::Renamed(id, name) => {
+                    // Not when another tab's rename has started meanwhile.
+                    if self.tab_rename.as_ref().is_some_and(|r| r.tab == id) {
+                        self.tab_rename = None;
+                    }
+                    if let Some(name) = name
+                        && let Some(tab) = self.tab_mut(id)
+                    {
+                        tab.rename(&name);
                     }
                 }
                 TabEvent::New => {
@@ -2466,34 +2584,88 @@ impl SqailApp {
         self.open_text_tab(d.connection, item.name.clone(), text);
     }
 
-    /// One row of tabs (`range` of `self.tabs`), scrolling sideways.
-    fn tab_row(
+    /// The tabs in `range` of `self.tabs`, on as many rows as they need. Only
+    /// when the rows would take too much of the window do they scroll.
+    fn tab_rows(
         &self,
         ui: &mut egui::Ui,
         id: &str,
         range: std::ops::Range<usize>,
         new_button: bool,
-        events: &mut Vec<TabEvent>,
+        strip: &mut TabStrip,
     ) {
-        egui::ScrollArea::horizontal()
+        #[derive(Clone, Copy)]
+        enum Item {
+            Pinned,
+            Tab(usize),
+            New,
+        }
+        let mut items: Vec<Item> = range.map(Item::Tab).collect();
+        if new_button {
+            items.push(Item::New);
+        } else {
+            items.insert(0, Item::Pinned);
+        }
+        let key = |item: &Item| match item {
+            Item::Pinned => (0, 0),
+            Item::Tab(i) => (1, self.tabs[*i].id),
+            Item::New => (2, 0),
+        };
+        // Which tabs fit on a row depends on their widths, known once drawn:
+        // use the last ones, and lay out again if that put a tab on the
+        // wrong row.
+        let memory = egui::Id::unique((id, "tab_widths"));
+        let known: HashMap<(u8, u64), f32> = ui.data(|d| d.get_temp(memory)).unwrap_or_default();
+        let max_height = (ui.available_height() * 0.3).max(64.0);
+        egui::ScrollArea::vertical()
             .id_salt(id)
+            .max_height(max_height)
             .auto_shrink([false, true])
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    if !new_button {
-                        ui.label(RichText::new("Pinned").small().weak());
-                    }
-                    for i in range {
-                        self.tab_button(ui, i, events);
-                    }
-                    if new_button && ui.button("+").on_hover_text("New tab (Ctrl+T)").clicked() {
-                        events.push(TabEvent::New);
-                    }
-                });
+                let avail = ui.available_width();
+                let gap = ui.spacing().item_spacing.x;
+                let guess: Vec<f32> = items
+                    .iter()
+                    .map(|i| known.get(&key(i)).copied().unwrap_or(100.0))
+                    .collect();
+                let rows = wrap_rows(&guess, avail, gap);
+                let mut widths = Vec::with_capacity(items.len());
+                for row in &rows {
+                    ui.horizontal(|ui| {
+                        for item in &items[row.clone()] {
+                            let rect = match *item {
+                                Item::Pinned => {
+                                    ui.label(RichText::new("Pinned").small().weak()).rect
+                                }
+                                Item::Tab(i) => self.tab_button(ui, i, avail, strip),
+                                Item::New => {
+                                    let resp = ui.button("+").on_hover_text("New tab (Ctrl+T)");
+                                    if resp.clicked() {
+                                        strip.events.push(TabEvent::New);
+                                    }
+                                    resp.rect
+                                }
+                            };
+                            widths.push(rect.width());
+                        }
+                    });
+                }
+                if wrap_rows(&widths, avail, gap) != rows {
+                    ui.ctx().request_discard("tab widths changed");
+                }
+                let widths: HashMap<_, _> = items.iter().map(key).zip(widths).collect();
+                ui.data_mut(|d| d.insert_temp(memory, widths));
             });
     }
 
-    fn tab_button(&self, ui: &mut egui::Ui, i: usize, events: &mut Vec<TabEvent>) {
+    /// Draw tab `i`, at most `max_width` wide; returns where it is.
+    fn tab_button(
+        &self,
+        ui: &mut egui::Ui,
+        i: usize,
+        max_width: f32,
+        strip: &mut TabStrip,
+    ) -> egui::Rect {
         let dark = ui.visuals().dark_mode;
         let tab = &self.tabs[i];
         let conn = tab.connection.and_then(|c| self.service.connection(c));
@@ -2541,15 +2713,26 @@ impl SqailApp {
                             )
                             .on_hover_text("Pinned: right-click to unpin");
                         }
-                        let mut title = tab.title.clone();
-                        if tab.is_dirty() {
-                            title.push_str(" •");
+                        if let Some(r) = strip.rename.as_mut().filter(|r| r.tab == tab.id) {
+                            if let Some(name) = tab_rename_field(ui, r, max_width) {
+                                strip.events.push(TabEvent::Renamed(tab.id, name));
+                            }
+                        } else {
+                            let mut title = tab.title.clone();
+                            if tab.is_dirty() {
+                                title.push_str(" •");
+                            }
+                            let t = RichText::new(title);
+                            ui.scope(|ui| {
+                                // Room for the dot, pin, spinner and ×.
+                                ui.set_max_width((max_width - 100.0).max(60.0));
+                                ui.add(
+                                    egui::Label::new(if selected { t.strong() } else { t })
+                                        .selectable(false)
+                                        .truncate(),
+                                );
+                            });
                         }
-                        let t = RichText::new(title);
-                        ui.add(
-                            egui::Label::new(if selected { t.strong() } else { t })
-                                .selectable(false),
-                        );
                         if tab.run.as_ref().is_some_and(|r| r.running) {
                             ui.spinner();
                         }
@@ -2559,23 +2742,33 @@ impl SqailApp {
                                 .on_hover_text("Close (Ctrl+W)")
                                 .clicked()
                         {
-                            events.push(TabEvent::Close(i));
+                            strip.events.push(TabEvent::Close(i));
                         }
                     });
                 })
             })
             .response;
         if resp.clicked() {
-            events.push(TabEvent::Select(i));
+            strip.events.push(TabEvent::Select(i));
+        }
+        if resp.double_clicked() {
+            strip.events.push(TabEvent::StartRename(i));
+        }
+        if selected && strip.reveal {
+            ui.scroll_to_rect(resp.rect, None);
         }
         // Middle click closes, except pinned tabs.
         if resp.middle_clicked() && !tab.pinned {
-            events.push(TabEvent::Close(i));
+            strip.events.push(TabEvent::Close(i));
         }
         resp.context_menu(|ui| {
+            if ui.button("Rename tab").clicked() {
+                strip.events.push(TabEvent::StartRename(i));
+                ui.close();
+            }
             let label = if tab.pinned { "Unpin tab" } else { "Pin tab" };
             if ui.button(label).clicked() {
-                events.push(TabEvent::Pin(i, !tab.pinned));
+                strip.events.push(TabEvent::Pin(i, !tab.pinned));
                 ui.close();
             }
             let mut row = self.settings.pinned_tabs_row;
@@ -2583,15 +2776,16 @@ impl SqailApp {
                 .checkbox(&mut row, "Pinned tabs on a separate row")
                 .clicked()
             {
-                events.push(TabEvent::ToggleRow);
+                strip.events.push(TabEvent::ToggleRow);
                 ui.close();
             }
             ui.separator();
             if ui.button("Close tab").clicked() {
-                events.push(TabEvent::Close(i));
+                strip.events.push(TabEvent::Close(i));
                 ui.close();
             }
         });
+        resp.rect
     }
 
     fn toolbar(&mut self, ui: &mut egui::Ui) {
@@ -2642,14 +2836,14 @@ impl SqailApp {
             let can_run = !running && tab.connection.is_some();
             if ui
                 .add_enabled(can_run, egui::Button::new("▶ Run"))
-                .on_hover_text("Run statement at cursor or selection (Ctrl+Enter)")
+                .on_hover_text("Run the selection, or the statement at the cursor (F5)")
                 .clicked()
             {
                 action = Some(EditorAction::RunCurrent);
             }
             if ui
                 .add_enabled(can_run, egui::Button::new("▶▶ Script"))
-                .on_hover_text("Run the whole script (F5)")
+                .on_hover_text("Run the whole script (Ctrl+Enter)")
                 .clicked()
             {
                 action = Some(EditorAction::RunAll);
@@ -3057,6 +3251,19 @@ impl Drop for FreeSession {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tabs_wrap_onto_rows() {
+        assert!(wrap_rows(&[], 100.0, 5.0).is_empty());
+        assert_eq!(wrap_rows(&[40.0, 40.0], 100.0, 5.0).len(), 1);
+        assert_eq!(wrap_rows(&[40.0, 40.0, 40.0], 100.0, 5.0), [0..2, 2..3]);
+        // Exactly full, and an item wider than the row.
+        assert_eq!(wrap_rows(&[50.0, 45.0, 10.0], 100.0, 5.0), [0..2, 2..3]);
+        assert_eq!(
+            wrap_rows(&[10.0, 300.0, 10.0], 100.0, 5.0),
+            [0..1, 1..2, 2..3]
+        );
+    }
 
     fn collect(events: Vec<sqail_client::Result<QueryEvent>>) -> Vec<Msg> {
         let mut out = Vec::new();

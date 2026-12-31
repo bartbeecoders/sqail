@@ -44,10 +44,11 @@ pub enum Command {
     ConnectService,
     OpenSettings,
     TogglePinTab,
+    RenameTab,
 }
 
 impl Command {
-    pub const ALL: [Command; 36] = [
+    pub const ALL: [Command; 37] = [
         Command::RunCurrent,
         Command::RunScript,
         Command::Cancel,
@@ -84,6 +85,7 @@ impl Command {
         Command::ConnectService,
         Command::OpenSettings,
         Command::TogglePinTab,
+        Command::RenameTab,
     ];
 
     /// Stable id used in `keybindings.toml`.
@@ -125,12 +127,13 @@ impl Command {
             Command::ConnectService => "service.connect",
             Command::OpenSettings => "app.settings",
             Command::TogglePinTab => "tab.pin",
+            Command::RenameTab => "tab.rename",
         }
     }
 
     pub fn title(self) -> &'static str {
         match self {
-            Command::RunCurrent => "Run statement or selection",
+            Command::RunCurrent => "Run selection or statement",
             Command::RunScript => "Run script",
             Command::Cancel => "Cancel query",
             Command::Explain => "Explain query plan",
@@ -166,6 +169,7 @@ impl Command {
             Command::ConnectService => "Connect to a service…",
             Command::OpenSettings => "Settings…",
             Command::TogglePinTab => "Pin / unpin tab",
+            Command::RenameTab => "Rename tab",
         }
     }
 
@@ -185,8 +189,8 @@ impl Command {
 
     fn default_shortcuts(self) -> &'static [&'static str] {
         match self {
-            Command::RunCurrent => &["Ctrl+Enter"],
-            Command::RunScript => &["F5", "Ctrl+Shift+Enter"],
+            Command::RunCurrent => &["F5"],
+            Command::RunScript => &["Ctrl+Enter", "Ctrl+Shift+Enter"],
             Command::Cancel => &["Escape"],
             Command::Explain => &["Ctrl+E"],
             Command::NewTab => &["Ctrl+N", "Ctrl+T"],
@@ -302,6 +306,8 @@ fn capitalize(s: &str) -> String {
 pub struct Keymap {
     /// Most specific (most modifiers) first, so Ctrl+Shift+S wins over Ctrl+S.
     bindings: Vec<(KeyboardShortcut, Command)>,
+    /// The first shortcut listed for each command, shown in menus.
+    primary: BTreeMap<Command, KeyboardShortcut>,
     /// Problems in keybindings.toml, shown to the user once.
     pub warnings: Vec<String>,
 }
@@ -334,7 +340,18 @@ impl Keymap {
                 warnings.push(format!("keybindings.toml: unknown command “{id}”"));
             }
         }
+        // A shortcut in keybindings.toml wins over another command's default.
+        let taken: Vec<KeyboardShortcut> = Command::ALL
+            .iter()
+            .filter_map(|c| overrides.get(c.id()))
+            .flat_map(|v| match v {
+                toml::Value::Array(a) => a.iter().collect(),
+                v => vec![v],
+            })
+            .filter_map(|v| parse_shortcut(v.as_str()?))
+            .collect();
         let mut bindings = Vec::new();
+        let mut primary = BTreeMap::new();
         for cmd in Command::ALL {
             let shortcuts: Vec<String> = match overrides.get(cmd.id()) {
                 Some(toml::Value::String(s)) => vec![s.clone()],
@@ -352,12 +369,16 @@ impl Keymap {
                 None => cmd
                     .default_shortcuts()
                     .iter()
+                    .filter(|s| parse_shortcut(s).is_none_or(|sc| !taken.contains(&sc)))
                     .map(|s| s.to_string())
                     .collect(),
             };
             for s in shortcuts {
                 match parse_shortcut(&s) {
-                    Some(sc) => bindings.push((sc, cmd)),
+                    Some(sc) => {
+                        primary.entry(cmd).or_insert(sc);
+                        bindings.push((sc, cmd));
+                    }
                     None => warnings.push(format!(
                         "keybindings.toml: cannot parse shortcut “{s}” for {}",
                         cmd.id()
@@ -367,19 +388,20 @@ impl Keymap {
         }
         let weight = |m: Modifiers| m.command as u8 + m.shift as u8 + m.alt as u8;
         bindings.sort_by_key(|(sc, _)| std::cmp::Reverse(weight(sc.modifiers)));
-        Self { bindings, warnings }
+        Self {
+            bindings,
+            primary,
+            warnings,
+        }
     }
 
     pub fn bindings(&self) -> &[(KeyboardShortcut, Command)] {
         &self.bindings
     }
 
-    /// The first shortcut bound to `cmd`.
+    /// The first shortcut listed for `cmd`.
     pub fn shortcut(&self, cmd: Command) -> Option<KeyboardShortcut> {
-        self.bindings
-            .iter()
-            .find(|(_, c)| *c == cmd)
-            .map(|(s, _)| *s)
+        self.primary.get(&cmd).copied()
     }
 
     pub fn label(&self, ctx: &egui::Context, cmd: Command) -> String {
@@ -470,6 +492,36 @@ mod tests {
             2
         );
         assert_eq!(k.warnings.len(), 1);
+    }
+
+    #[test]
+    fn overrides_win_over_other_commands_defaults() {
+        let bound = |toml: &str, s: &str| -> Vec<Command> {
+            let k = Keymap::build(&toml::from_str(toml).unwrap());
+            k.bindings()
+                .iter()
+                .filter(|(sc, _)| Some(*sc) == parse_shortcut(s))
+                .map(|(_, c)| *c)
+                .collect()
+        };
+        assert_eq!(bound("", "F5"), [Command::RunCurrent]);
+        assert_eq!(bound("", "Ctrl+Enter"), [Command::RunScript]);
+        // Files written for the keys of 1.5 keep working.
+        let old = r#""query.run_script" = ["F5", "Ctrl+Shift+R"]"#;
+        assert_eq!(bound(old, "F5"), [Command::RunScript]);
+        let old = r#""query.run" = "Ctrl+Enter""#;
+        assert_eq!(bound(old, "Ctrl+Enter"), [Command::RunCurrent]);
+        assert_eq!(bound(old, "Ctrl+Shift+Enter"), [Command::RunScript]);
+    }
+
+    #[test]
+    fn menus_show_the_first_listed_shortcut() {
+        let k = Keymap::defaults();
+        assert_eq!(
+            k.shortcut(Command::RunScript),
+            parse_shortcut("Ctrl+Enter"),
+            "not Ctrl+Shift+Enter, which is only matched first"
+        );
     }
 
     #[test]

@@ -411,7 +411,7 @@ fn take(
     }
     wait(h, "tables", |h| h.query_by_label("⊞ customers").is_some());
     set_tab(h, "top customers", TOP_CUSTOMERS);
-    run(h, |h| h.key_press(Key::F5));
+    run(h, |h| h.key_press_modifiers(Modifiers::COMMAND, Key::Enter));
     h.get_by_label("⊞ customers").click();
     wait(h, "columns", |h| h.query_by_label("Foreign keys").is_some());
     park_mouse(h);
@@ -448,7 +448,7 @@ fn take(
     h.key_press_modifiers(Modifiers::COMMAND, Key::T);
     h.run_steps(3);
     set_tab(h, "page views", "SELECT * FROM shop.page_views;");
-    run(h, |h| h.key_press(Key::F5));
+    run(h, |h| h.key_press_modifiers(Modifiers::COMMAND, Key::Enter));
     h.get_by_label("2026-12-18 17:59:57.3").click();
     h.run_steps(3);
     h.key_press_modifiers(Modifiers::COMMAND, Key::End);
@@ -485,7 +485,7 @@ fn take(
         "products",
         "SELECT id, sku, name, category, price, stock, active\nFROM shop.products\nORDER BY id;",
     );
-    run(h, |h| h.key_press(Key::F5));
+    run(h, |h| h.key_press_modifiers(Modifiers::COMMAND, Key::Enter));
     h.get_by_label_contains("Edit data").click();
     let i = h.state().active;
     h.state_mut().tabs[i].completion = None;
@@ -564,7 +564,7 @@ fn take(
     sqail_ui::theme::apply(&h.ctx, ThemePref::CatppuccinLatte).unwrap();
     h.state_mut().active = 0;
     h.run_steps(6);
-    run(h, |h| h.key_press(Key::F5));
+    run(h, |h| h.key_press_modifiers(Modifiers::COMMAND, Key::Enter));
     park_mouse(h);
     shot(h, "light-theme");
     sqail_ui::theme::apply(&h.ctx, ThemePref::Dark).unwrap();

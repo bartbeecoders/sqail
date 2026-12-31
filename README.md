@@ -67,7 +67,7 @@ There are two ways to set it up:
 4. Click **+ Add** next to *Connections* in the sidebar, choose the engine
    and fill in the form (see [Connection settings](#connection-settings)).
 5. Click **Test**, then **Save**. The database appears in the sidebar.
-6. Open a tab (Ctrl+N), write SQL, and press **Ctrl+Enter**.
+6. Open a tab (Ctrl+N), write SQL, and press **F5**.
 
 ---
 
@@ -264,7 +264,7 @@ the checksum.
    `~/.config/sqail/tokens.toml`, readable only by you.
 3. Click **+ Add** next to *Connections*, fill in the form (see
    [Connection settings](#connection-settings)), then **Test** and **Save**.
-4. Write SQL and press **Ctrl+Enter**.
+4. Write SQL and press **F5**.
 
 ### A Linux server as a shared gateway
 
@@ -319,8 +319,8 @@ The same form is used in sqail (**+ Add**) and on the admin page
 
 | Keys | Action |
 |---|---|
-| Ctrl+Enter | Run the statement at the cursor, or the selection |
-| F5 / Ctrl+Shift+Enter | Run the whole script |
+| F5 | Run the selection, or the statement at the cursor |
+| Ctrl+Enter / Ctrl+Shift+Enter | Run the whole script |
 | Esc | Cancel the running query |
 | Ctrl+E | Show the query plan of the statement at the cursor |
 | Ctrl+Space | Complete (also opens by itself while typing) |

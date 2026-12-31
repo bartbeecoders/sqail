@@ -19,6 +19,13 @@ the Tauri app that came before it (0.x) lives in `sqail-legacy/`.
   an existing one.
 - *Routines* in the tree is now called *Stored Procs*.
 - Updated the Linux Secret Service client (zbus, RUSTSEC-2026-0740).
+- **F5 and Ctrl+Enter swapped.** F5 now runs the selection, or the statement
+  at the cursor when nothing is selected. Ctrl+Enter runs the whole script, as
+  Ctrl+Shift+Enter still does. Shortcuts you set in `keybindings.toml` stay as
+  they are and win over the new defaults.
+- **Tabs wrap onto extra rows** instead of scrolling sideways when there are
+  too many for one.
+- **Rename tabs:** double-click a tab, or right-click → *Rename tab*.
 - **Asks before dangerous statements.** `UPDATE` or `DELETE` without `WHERE`,
   `TRUNCATE` and `DROP` show the statement and the connection name before they
   run. A `WHERE` in a comment, string or subquery doesn't count. Settings →

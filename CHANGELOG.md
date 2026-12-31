@@ -16,6 +16,19 @@ the Tauri app that came before it (0.x) lives in `sqail-legacy/`.
 - **Tabs wrap onto extra rows** instead of scrolling sideways when there are
   too many for one.
 - **Rename tabs:** double-click a tab, or right-click → *Rename tab*.
+- **Asks before dangerous statements.** `UPDATE` or `DELETE` without `WHERE`,
+  `TRUNCATE` and `DROP` show the statement and the connection name before they
+  run. A `WHERE` in a comment, string or subquery doesn't count. Settings →
+  Queries switches it off.
+- **Confirm writes**, a new option on a connection, asks before anything that
+  may write and tints the toolbar in the connection's colour. It needs the new
+  sqail-service.
+
+### sqail-service
+
+- `confirm_writes` on connection profiles, for the option above. The service
+  stores it but doesn't enforce it. A `PUT` that leaves it out keeps the stored
+  value.
 
 ## 1.5.2 — 2026-12-27
 

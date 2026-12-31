@@ -48,6 +48,7 @@ pub fn input_of(c: &Connection) -> ConnectionInput {
         password: None,
         ssl_client_key: None,
         read_only: c.read_only,
+        confirm_writes: Some(c.confirm_writes),
         color: c.color.clone(),
         environment: c.environment.clone(),
         folder: c.folder.clone(),

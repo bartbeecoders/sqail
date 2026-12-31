@@ -122,6 +122,7 @@ fn env() -> Env {
                 password: None,
                 ssl_client_key: None,
                 read_only: false,
+                confirm_writes: None,
                 color: Some("#c0392b".into()),
                 environment: Some("test".into()),
                 folder: None,
@@ -433,6 +434,7 @@ fn azure_discovery_adds_connections() {
             password: Some("client-secret".into()),
             ssl_client_key: None,
             read_only: false,
+            confirm_writes: None,
             color: None,
             environment: None,
             folder: None,
@@ -760,6 +762,7 @@ fn tabs_are_not_bound_to_the_first_of_several_connections() {
                 password: None,
                 ssl_client_key: None,
                 read_only: false,
+                confirm_writes: None,
                 color: None,
                 environment: None,
                 folder: None,
@@ -2457,6 +2460,7 @@ fn large_results_and_all_engines() {
                     password: pw.map(String::from),
                     ssl_client_key: None,
                     read_only: false,
+                    confirm_writes: None,
                     color: None,
                     environment: None,
                     folder: None,
@@ -2666,6 +2670,7 @@ fn switching_connection_closes_the_old_session() {
                 password: None,
                 ssl_client_key: None,
                 read_only: false,
+                confirm_writes: None,
                 color: None,
                 environment: None,
                 folder: None,
@@ -2894,5 +2899,235 @@ fn quitting_closes_all_sessions() {
     assert!(h.state().tabs[0].in_transaction, "a new transaction began");
 
     drop(h);
+    e.server.shutdown();
+}
+
+/// Statements that change every row ask first, on every engine. The
+/// PostgreSQL and SQL Server profiles point nowhere: asking happens before
+/// anything is sent.
+#[test]
+fn dangerous_statements_ask_first() {
+    use sqail_client::proto::{MssqlAuth, MssqlEncrypt, MssqlParams, PgSslMode, PostgresParams};
+    use sqail_ui::dialogs::Dialog;
+
+    let e = env();
+    let client = outside(&e.server);
+    let add = |name: &str, params: ConnectionParams, confirm_writes: bool| {
+        let input = ConnectionInput {
+            name: name.into(),
+            params,
+            password: None,
+            ssl_client_key: None,
+            read_only: false,
+            confirm_writes: Some(confirm_writes),
+            color: Some("#c0392b".into()),
+            environment: Some("prod".into()),
+            folder: None,
+        };
+        e.rt.block_on(client.create_connection(&input)).unwrap().id
+    };
+    let pg = add(
+        "pg shop",
+        ConnectionParams::Postgres(PostgresParams {
+            host: "127.0.0.1".into(),
+            port: 1,
+            database: "shop".into(),
+            user: "u".into(),
+            ssl_mode: PgSslMode::Disable,
+            ssl_root_cert: None,
+            ssl_client_cert: None,
+        }),
+        false,
+    );
+    let ms = add(
+        "ms shop",
+        ConnectionParams::Mssql(MssqlParams {
+            host: "127.0.0.1".into(),
+            port: 1,
+            instance: None,
+            database: None,
+            auth: MssqlAuth::Sql { user: "u".into() },
+            encrypt: MssqlEncrypt::Off,
+            trust_server_certificate: false,
+        }),
+        false,
+    );
+    let careful = add(
+        "careful db",
+        ConnectionParams::Sqlite(SqliteParams {
+            path: e.dir.path().join("people.db").to_string_lossy().into(),
+            create: false,
+        }),
+        true,
+    );
+
+    let mut h = app([1280.0, 800.0]);
+    let asking = |h: &Harness<'_, SqailApp>| matches!(h.state().dialog, Dialog::ConfirmRun(_));
+    let people = h.state().service.connections.iter();
+    let people = people.clone().find(|c| c.name == "people db").unwrap().id;
+    let count = || scores(&e, &client, people).len();
+
+    // The only WHERE is in a comment.
+    let sql = "DELETE FROM people -- WHERE id = 1";
+    for (conn, name, env) in [
+        (pg, "pg shop", "prod"),
+        (ms, "ms shop", "prod"),
+        (people, "people db", "test"),
+    ] {
+        let idx = h.state_mut().new_tab(Some(conn));
+        h.state_mut().tabs[idx].text = sql.into();
+        h.run_steps(2);
+        h.key_press(Key::F5);
+        h.run_steps(3);
+        assert!(asking(&h), "{name}");
+        h.get_by_label("DELETE without WHERE: deletes every row");
+        h.get_by_label("DELETE FROM people");
+        h.get_by_label(&format!("{name} · {env}"));
+        if conn == pg {
+            shot(&mut h, "confirm-run");
+        }
+        // Enter is Cancel, and nothing ran.
+        h.key_press(Key::Enter);
+        h.run_steps(2);
+        assert!(!asking(&h));
+        assert!(h.state().tabs[idx].run.is_none(), "{name}");
+    }
+    assert_eq!(count(), 3);
+    assert_eq!(h.state().toolbar_tint(true), None);
+
+    // A filtered change doesn't ask, and neither does a SELECT.
+    let idx = h.state().active;
+    for sql in ["DELETE FROM people WHERE id = 3", "SELECT * FROM people"] {
+        h.state_mut().tabs[idx].text = sql.into();
+        h.step();
+        run_with(&mut h, sql, |h| h.key_press(Key::F5));
+    }
+    assert_eq!(count(), 2);
+
+    // "Confirm writes": any write asks, a SELECT doesn't, the toolbar is tinted.
+    let idx = h.state_mut().new_tab(Some(careful));
+    h.state_mut().tabs[idx].text = "SELECT * FROM people".into();
+    h.step();
+    assert!(h.state().toolbar_tint(true).is_some());
+    run_with(&mut h, "select", |h| h.key_press(Key::F5));
+    shot(&mut h, "confirm-writes-toolbar");
+    h.state_mut().tabs[idx].text = "DELETE FROM people WHERE id = 2".into();
+    h.step();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Enter);
+    h.run_steps(3);
+    assert!(asking(&h));
+    h.get_by_label("May write to the database");
+    assert_eq!(count(), 2);
+    run_with(&mut h, "confirmed", |h| {
+        h.get_by_label("Run anyway").click()
+    });
+    assert!(!asking(&h));
+    assert_eq!(count(), 1);
+
+    // One setting switches all of it off.
+    h.state_mut().settings.confirm_statements = false;
+    h.state_mut().tabs[idx].text = "DELETE FROM people".into();
+    h.step();
+    run_with(&mut h, "unchecked", |h| h.key_press(Key::F5));
+    assert_eq!(count(), 0);
+
+    drop(h);
+    e.server.shutdown();
+}
+
+/// The same on real servers: asked, cancelled, then run after all. T-SQL
+/// needs no `;` before the `DELETE`.
+#[test]
+#[ignore = "needs test databases (scripts/db.sh up)"]
+fn dangerous_statements_ask_on_postgres_and_mssql() {
+    use sqail_client::proto::{MssqlAuth, MssqlEncrypt, MssqlParams, PgSslMode, PostgresParams};
+    use sqail_ui::dialogs::Dialog;
+
+    if std::env::var("SQAIL_IT").as_deref() != Ok("1") {
+        return;
+    }
+    let e = env();
+    let client = outside(&e.server);
+    let pg = ConnectionParams::Postgres(PostgresParams {
+        host: "127.0.0.1".into(),
+        port: 55432,
+        database: "sqail_test".into(),
+        user: "sqail".into(),
+        ssl_mode: PgSslMode::Prefer,
+        ssl_root_cert: None,
+        ssl_client_cert: None,
+    });
+    let ms = ConnectionParams::Mssql(MssqlParams {
+        host: "127.0.0.1".into(),
+        port: 51433,
+        instance: None,
+        database: Some("sqail_test".into()),
+        auth: MssqlAuth::Sql { user: "sa".into() },
+        encrypt: MssqlEncrypt::Required,
+        trust_server_certificate: true,
+    });
+    let table = format!("sqail_confirm_{}", uuid::Uuid::new_v4().simple());
+    for (name, params, password, delete) in [
+        ("pg", pg, "sqail_dev_pw", "DELETE FROM"),
+        (
+            "ms",
+            ms,
+            "Sqail2_dev!Passw0rd",
+            "SET NOCOUNT ON DELETE FROM",
+        ),
+    ] {
+        let input = ConnectionInput {
+            name: name.into(),
+            params,
+            password: Some(password.into()),
+            ssl_client_key: None,
+            read_only: false,
+            confirm_writes: None,
+            color: None,
+            environment: None,
+            folder: None,
+        };
+        let conn = e.rt.block_on(client.create_connection(&input)).unwrap().id;
+        let exec = |sql: String| {
+            let events =
+                e.rt.block_on(client.query_all(On::Connection(conn), &QueryRequest::new(sql)))
+                    .unwrap();
+            let mut rows = 0;
+            for ev in events {
+                match ev {
+                    sqail_client::proto::QueryEvent::Rows { rows: r, .. } => rows += r.len(),
+                    sqail_client::proto::QueryEvent::Error { message, .. } => panic!("{message}"),
+                    _ => {}
+                }
+            }
+            rows
+        };
+        exec(format!("CREATE TABLE {table} (id INT)"));
+        exec(format!("INSERT INTO {table} VALUES (1), (2)"));
+        let left = || exec(format!("SELECT id FROM {table}"));
+
+        let mut h = app([1280.0, 800.0]);
+        let idx = h.state_mut().new_tab(Some(conn));
+        h.state_mut().tabs[idx].text = format!("{delete} {table} /* WHERE id = 1 */");
+        for button in ["Cancel", "Run anyway"] {
+            h.run_steps(2);
+            h.key_press(Key::F5);
+            h.run_steps(3);
+            assert!(
+                matches!(h.state().dialog, Dialog::ConfirmRun(_)),
+                "{name}: {button}"
+            );
+            assert_eq!(left(), 2, "{name}: nothing ran before {button}");
+            if button == "Cancel" {
+                h.get_by_label(button).click();
+                h.run_steps(2);
+            } else {
+                run_with(&mut h, name, |h| h.get_by_label(button).click());
+            }
+        }
+        assert_eq!(left(), 0, "{name}");
+        drop(h);
+        exec(format!("DROP TABLE {table}"));
+    }
     e.server.shutdown();
 }

@@ -36,6 +36,8 @@ pub enum Dialog {
     /// Changing the connection of the tab with this id, which has an open
     /// transaction.
     ConfirmSwitchTransaction(u64, Option<Uuid>),
+    /// Statements to confirm before they run.
+    ConfirmRun(Box<ConfirmRun>),
     /// History → Clear.
     ConfirmClearHistory,
 }
@@ -320,6 +322,7 @@ pub struct ConnForm {
     sqlite_path: String,
     sqlite_create: bool,
     read_only: bool,
+    pub confirm_writes: bool,
     color: Option<String>,
     environment: String,
     folder: String,
@@ -373,6 +376,7 @@ impl ConnForm {
             sqlite_path: String::new(),
             sqlite_create: false,
             read_only: false,
+            confirm_writes: false,
             color: None,
             environment: String::new(),
             folder: String::new(),
@@ -417,7 +421,10 @@ impl ConnForm {
                 &self.ms_instance,
                 &format!("{:?} {}", self.ms_encrypt, self.ms_trust),
                 &self.sqlite_path,
-                &format!("{} {}", self.sqlite_create, self.read_only),
+                &format!(
+                    "{} {} {}",
+                    self.sqlite_create, self.read_only, self.confirm_writes
+                ),
                 &format!("{:?}", self.color),
                 &self.environment,
                 &self.folder,
@@ -431,6 +438,7 @@ impl ConnForm {
         f.name = c.name.clone();
         f.has_password = c.has_password;
         f.read_only = c.read_only;
+        f.confirm_writes = c.confirm_writes;
         f.color = c.color.clone();
         f.environment = c.environment.clone().unwrap_or_default();
         f.folder = c.folder.clone().unwrap_or_default();
@@ -722,6 +730,7 @@ impl ConnForm {
             },
             ssl_client_key: self.ssl_client_key()?,
             read_only: self.read_only,
+            confirm_writes: Some(self.confirm_writes),
             color: self.color.clone(),
             environment: opt(&self.environment),
             folder: opt(&self.folder),
@@ -1323,7 +1332,14 @@ fn connection_form(ctx: &egui::Context, app: &mut SqailApp) {
                         });
                         ui.end_row();
                         ui.label("");
-                        ui.checkbox(&mut form.read_only, "Read-only");
+                        ui.horizontal(|ui| {
+                            ui.checkbox(&mut form.read_only, "Read-only");
+                            ui.checkbox(&mut form.confirm_writes, "Confirm writes")
+                                .on_hover_text(
+                                    "Ask before running anything that may write, and tint the \
+                                     toolbar in the connection's colour",
+                                );
+                        });
                         ui.end_row();
                     });
             });
@@ -1659,6 +1675,7 @@ pub fn discovered_input(
         password: None,
         ssl_client_key: None,
         read_only: source.read_only,
+        confirm_writes: Some(source.confirm_writes),
         color: source.color.clone(),
         environment: source.environment.clone(),
         folder,
@@ -1917,6 +1934,134 @@ fn confirm_delete(ctx: &egui::Context, app: &mut SqailApp) {
         }
         Some(false) => app.dialog = Dialog::None,
         None => {}
+    }
+}
+
+// ------------------------------------------------------------ confirm run --
+
+/// Statements listed in the dialog, and characters shown of each.
+const CONFIRM_LISTED: usize = 20;
+const CONFIRM_CHARS: usize = 1_000;
+
+/// Asks before `sql` runs in a tab.
+pub struct ConfirmRun {
+    tab: u64,
+    connection: Uuid,
+    /// The connection's name, with its environment.
+    target: String,
+    color: Option<Color32>,
+    sql: String,
+    /// The first [`CONFIRM_LISTED`]: why, and the statement.
+    listed: Vec<(&'static str, String)>,
+    more: usize,
+    /// *Cancel* got the focus, so a stray Enter doesn't run anything.
+    focused: bool,
+}
+
+impl ConfirmRun {
+    pub fn new(
+        tab: u64,
+        c: &Connection,
+        sql: String,
+        findings: &[crate::sql::confirm::Finding],
+    ) -> Self {
+        let listed: Vec<_> = findings
+            .iter()
+            .take(CONFIRM_LISTED)
+            .map(|f| {
+                let text = &sql[f.range.clone()];
+                let shown = match text.char_indices().nth(CONFIRM_CHARS) {
+                    Some((end, _)) => format!("{} …", &text[..end]),
+                    None => text.to_string(),
+                };
+                (f.risk.describe(), shown)
+            })
+            .collect();
+        Self {
+            tab,
+            connection: c.id,
+            target: match &c.environment {
+                Some(env) => format!("{} · {env}", c.name),
+                None => c.name.clone(),
+            },
+            color: c.color.as_deref().and_then(theme::parse_hex),
+            more: findings.len() - listed.len(),
+            listed,
+            sql,
+            focused: false,
+        }
+    }
+}
+
+fn confirm_run(ctx: &egui::Context, app: &mut SqailApp) {
+    let Dialog::ConfirmRun(d) = &mut app.dialog else {
+        return;
+    };
+    let red = Color32::from_rgb(0xd6, 0x45, 0x45);
+    let mut decision = None;
+    let resp = Modal::new(Id::unique("confirm_run")).show(ctx, |ui| {
+        ui.set_width(560.0);
+        ui.heading("Run this?");
+        ui.horizontal(|ui| {
+            ui.label("On");
+            if let Some(color) = d.color {
+                ui.label(RichText::new("●").color(color));
+            }
+            ui.label(RichText::new(&d.target).strong());
+        });
+        ui.add_space(4.0);
+        egui::ScrollArea::vertical()
+            .max_height(320.0)
+            .show(ui, |ui| {
+                for (why, statement) in &d.listed {
+                    ui.colored_label(red, *why);
+                    ui.add(egui::Label::new(RichText::new(statement).monospace()).wrap());
+                    ui.add_space(6.0);
+                }
+                if d.more > 0 {
+                    ui.label(format!("… and {} more", d.more));
+                }
+            });
+        ui.label(
+            RichText::new("Everything you started runs, not only what is listed here.")
+                .small()
+                .weak(),
+        );
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            if ui.button(RichText::new("Run anyway").color(red)).clicked() {
+                decision = Some(true);
+            }
+            let cancel = ui.button("Cancel");
+            if !d.focused {
+                cancel.request_focus();
+                d.focused = true;
+            }
+            if cancel.clicked() {
+                decision = Some(false);
+            }
+        });
+    });
+    if resp.should_close() {
+        decision = Some(false);
+    }
+    let Some(run) = decision else {
+        return;
+    };
+    let Dialog::ConfirmRun(d) = std::mem::take(&mut app.dialog) else {
+        return;
+    };
+    // The tab may have closed or moved to another connection meanwhile.
+    let Some(idx) = app
+        .tab_index(d.tab)
+        .filter(|&i| app.tabs[i].connection == Some(d.connection))
+    else {
+        return;
+    };
+    let editor = app.tabs[idx].editor_id();
+    ctx.memory_mut(|m| m.request_focus(editor));
+    if run {
+        app.run_confirmed(idx, d.sql);
     }
 }
 
@@ -2686,6 +2831,7 @@ pub fn show(ctx: &egui::Context, app: &mut SqailApp) {
         Dialog::ConfirmSwitchTransaction(idx, conn) => {
             confirm_close_transaction(ctx, app, Some(idx), Some(conn))
         }
+        Dialog::ConfirmRun(_) => confirm_run(ctx, app),
         Dialog::ConfirmClearHistory => confirm_clear_history(ctx, app),
     }
 }
@@ -2739,6 +2885,7 @@ mod tests {
             has_password: true,
             has_ssl_client_key: false,
             read_only: true,
+            confirm_writes: true,
             color: Some("#c0392b".into()),
             environment: Some("prod".into()),
             folder: None,
@@ -2812,6 +2959,7 @@ mod tests {
         let (input, from) = discovered_input(&sql, &src, Some("Azure".into()));
         assert_eq!(input.name, "other/sales");
         assert_eq!(from, Some(src.id));
+        assert_eq!(input.confirm_writes, Some(true));
         assert!(input.read_only && input.folder.as_deref() == Some("Azure"));
         let ConnectionParams::Mssql(p) = &input.params else {
             panic!("{:?}", input.params)

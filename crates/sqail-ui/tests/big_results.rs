@@ -81,6 +81,7 @@ fn mssql_million_rows() {
         password: Some("Sqail2_dev!Passw0rd".into()),
         ssl_client_key: None,
         read_only: false,
+        confirm_writes: None,
         color: None,
         environment: None,
         folder: None,

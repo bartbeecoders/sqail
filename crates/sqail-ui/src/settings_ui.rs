@@ -209,6 +209,15 @@ fn section(ui: &mut egui::Ui, section: Section, s: &mut Settings) {
         Section::Queries => {
             row(
                 ui,
+                "Dangerous statements",
+                "UPDATE or DELETE without WHERE, TRUNCATE and DROP; on connections with \
+                 “Confirm writes”, any write. Off: nothing asks, on any connection.",
+                |ui, _| {
+                    ui.checkbox(&mut s.confirm_statements, "Ask before running them");
+                },
+            );
+            row(
+                ui,
                 "Row limit",
                 "Most rows fetched per result set; the service may cap it lower.",
                 |ui, label| {

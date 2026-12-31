@@ -428,6 +428,11 @@ pub struct ConnectionInput {
     pub ssl_client_key: Option<String>,
     #[serde(default)]
     pub read_only: bool,
+    /// The editor asks before it runs anything that may write. Advice for
+    /// clients: the service does not enforce it. On update: `None` keeps the
+    /// stored value, so a client that doesn't know the option can't clear it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confirm_writes: Option<bool>,
     /// UI accent colour, e.g. `#c0392b` for production.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
@@ -451,6 +456,9 @@ pub struct Connection {
     #[serde(default)]
     pub has_ssl_client_key: bool,
     pub read_only: bool,
+    /// See [`ConnectionInput::confirm_writes`].
+    #[serde(default)]
+    pub confirm_writes: bool,
     pub color: Option<String>,
     pub environment: Option<String>,
     pub folder: Option<String>,

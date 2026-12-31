@@ -178,9 +178,7 @@ fn workspace_history_and_snippets_survive_a_restart() {
         let mut h = app([1280.0, 800.0]);
         h.state_mut().tabs[0].text = "SELECT 42 AS answer".into();
         h.step();
-        run_with(&mut h, "answer", |h| {
-            h.key_press_modifiers(Modifiers::COMMAND, Key::Enter)
-        });
+        run_with(&mut h, "answer", |h| h.key_press(Key::F5));
         assert_eq!(h.state().history.entries.len(), 1);
         h.key_press_modifiers(Modifiers::COMMAND, Key::T);
         h.step();
@@ -700,7 +698,9 @@ fn a_revoked_token_leads_back_to_the_token_prompt() {
     });
     h.state_mut().tabs[0].text = "SELECT 1".into();
     h.step();
-    run_with(&mut h, "rejected query", |h| h.key_press(Key::F5));
+    run_with(&mut h, "rejected query", |h| {
+        h.key_press_modifiers(Modifiers::COMMAND, Key::Enter)
+    });
     wait(&mut h, "token prompt", |a| {
         matches!(a.dialog, sqail_ui::dialogs::Dialog::Welcome(_))
     });
@@ -724,7 +724,9 @@ fn losing_the_service_shows_in_the_status_bar() {
     rt.block_on(server.wait()).unwrap();
     h.state_mut().tabs[0].text = "SELECT 1".into();
     h.step();
-    run_with(&mut h, "query without a service", |h| h.key_press(Key::F5));
+    run_with(&mut h, "query without a service", |h| {
+        h.key_press_modifiers(Modifiers::COMMAND, Key::Enter)
+    });
     assert!(h.state().tabs[0].run.as_ref().unwrap().failed);
     wait(&mut h, "status failed", |a| {
         matches!(a.service.status, ServiceStatus::Failed(_))
@@ -1217,6 +1219,119 @@ fn pin_with_real_mouse_clicks() {
     );
 }
 
+/// Tabs that don't fit go on more rows instead of scrolling sideways; with
+/// very many, the rows scroll and the active tab stays in view.
+#[test]
+fn many_tabs_wrap_onto_rows() {
+    let _e = env();
+    let mut h = app([1000.0, 700.0]);
+    for i in 2..=16 {
+        h.state_mut().new_tab(None);
+        if i % 3 == 0 {
+            h.state_mut().tabs[i - 1].title = format!("A longer tab name {i}");
+        }
+    }
+    h.run_steps(4);
+    shot(&mut h, "23-tab-rows");
+    let first = h.get_by_label("Query 1").rect();
+    let last = h.get_by_label("Query 16").rect();
+    assert!(last.top() > first.bottom(), "{last:?} below {first:?}");
+    for t in &h.state().tabs {
+        let r = h.get_by_label(&t.title).rect();
+        assert!(r.right() < 1000.0 && r.width() > 20.0, "{} {r:?}", t.title);
+    }
+    // A tab on a lower row works like any other.
+    real_click(&mut h, "Query 14", egui::PointerButton::Primary);
+    assert_eq!(h.state().active, 13);
+
+    // A name longer than the row is cut off; the tab keeps its ×.
+    h.state_mut().tabs[0].title = "very long name ".repeat(30);
+    h.run_steps(4);
+    for x in h.get_all_by_label("×") {
+        assert!(x.rect().right() < 1000.0, "{:?}", x.rect());
+    }
+    shot(&mut h, "24-long-tab-name");
+
+    // The editor keeps most of the window.
+    for _ in 0..100 {
+        h.state_mut().new_tab(None);
+    }
+    h.run_steps(30);
+    shot(&mut h, "25-very-many-tabs");
+    let run = h.get_by_label("▶ Run").rect();
+    assert!(run.top() < 350.0, "{run:?}");
+    let active = h.get_by_label("Query 116").rect();
+    assert!(active.bottom() < run.top(), "{active:?} above {run:?}");
+}
+
+/// Renaming a tab: double-click, its menu or the command; Enter saves, Esc
+/// and a blank name don't.
+#[test]
+fn rename_tabs() {
+    let _e = env();
+    let mut h = app([1280.0, 800.0]);
+    h.state_mut().new_tab(None);
+    h.state_mut().tabs[1].text = "SELECT 1".into();
+    h.run_steps(4);
+    let type_and = |h: &mut Harness<'_, SqailApp>, text: &str, key: Key| {
+        // The field opens focused with its text selected: typing replaces it.
+        h.event(egui::Event::Text(text.into()));
+        h.step();
+        h.key_press(key);
+        h.run_steps(4);
+    };
+    let title = |h: &Harness<'_, SqailApp>, i: usize| h.state().tabs[i].title.clone();
+
+    let pos = h.get_by_label("Query 1").rect().center();
+    h.hover_at(pos);
+    h.step();
+    // Every event is a step of 0.25 s: too slow for a double-click by default.
+    let delay = |h: &Harness<'_, SqailApp>, seconds: f64| {
+        h.ctx
+            .options_mut(|o| o.input_options.max_double_click_delay = seconds);
+    };
+    delay(&h, 1.0);
+    for pressed in [true, false, true, false] {
+        h.event(egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+    }
+    h.step();
+    delay(&h, 0.3);
+    h.run_steps(3);
+    shot(&mut h, "26-rename-tab");
+    type_and(&mut h, "Monthly report", Key::Enter);
+    assert_eq!(title(&h, 0), "Monthly report");
+    assert_eq!(h.state().active, 0);
+
+    real_click(&mut h, "Query 2 •", egui::PointerButton::Secondary);
+    real_click(&mut h, "Rename tab", egui::PointerButton::Primary);
+    type_and(&mut h, "nope", Key::Escape);
+    assert_eq!(title(&h, 1), "Query 2", "Esc cancels");
+
+    h.state_mut().active = 1;
+    let ctx = h.ctx.clone();
+    h.state_mut()
+        .execute(&ctx, sqail_ui::commands::Command::RenameTab);
+    h.run_steps(3);
+    type_and(&mut h, "  ", Key::Enter);
+    assert_eq!(title(&h, 1), "Query 2", "a blank name changes nothing");
+
+    // Clicking elsewhere saves; the editor's text is untouched throughout.
+    h.state_mut()
+        .execute(&ctx, sqail_ui::commands::Command::RenameTab);
+    h.run_steps(3);
+    h.event(egui::Event::Text("Totals".into()));
+    h.step();
+    real_click(&mut h, "Monthly report", egui::PointerButton::Primary);
+    assert_eq!(title(&h, 1), "Totals");
+    assert_eq!(h.state().tabs[1].text, "SELECT 1");
+    assert_eq!(h.state().workspace().tabs[0].title, "Monthly report");
+}
+
 /// With no connections at all, the tree's toolbar still works.
 #[test]
 fn toolbar_works_on_an_empty_tree() {
@@ -1384,9 +1499,7 @@ fn narrow_window_keeps_the_editor_out_of_the_side_panels() {
     h.state_mut().settings.assistant.open = true;
     h.state_mut().tabs[0].text = "SELECT id, name, score FROM people".into();
     h.run_steps(20);
-    run_with(&mut h, "narrow run", |h| {
-        h.key_press_modifiers(Modifiers::COMMAND, Key::Enter)
-    });
+    run_with(&mut h, "narrow run", |h| h.key_press(Key::F5));
     shot(&mut h, "14-narrow");
     let assistant = h.get_by_label("Assistant").rect().left();
     for label in ["▶ Run", "▶▶ Script", "Auto-commit", "Messages ("] {
@@ -1473,14 +1586,12 @@ fn editor_runs_queries_end_to_end() {
         "first tab picks the only connection"
     );
 
-    // --- Ctrl+Enter runs the statement under the cursor ----------------
+    // --- F5 runs the statement under the cursor -------------------------
     h.state_mut().tabs[0].text =
         "SELECT id, name, score FROM people ORDER BY id;\n\nSELECT count(*) AS n FROM people"
             .into();
     h.step();
-    run_with(&mut h, "first run", |h| {
-        h.key_press_modifiers(Modifiers::COMMAND, Key::Enter)
-    });
+    run_with(&mut h, "first run", |h| h.key_press(Key::F5));
     {
         let run = h.state().tabs[0].run.as_ref().unwrap();
         assert!(
@@ -1506,19 +1617,36 @@ fn editor_runs_queries_end_to_end() {
         assert!(rs.row(0)[2].is_null(), "NULL sorts first");
     }
 
-    // --- F5 runs the whole script: two result sets ----------------------
-    run_with(&mut h, "script run", |h| h.key_press(Key::F5));
+    // --- Ctrl+Enter runs the whole script: two result sets --------------
+    run_with(&mut h, "script run", |h| {
+        h.key_press_modifiers(Modifiers::COMMAND, Key::Enter)
+    });
     assert_eq!(h.state().tabs[0].run.as_ref().unwrap().results.len(), 2);
     h.get_by_label("Result 2 (1)").click();
     h.step();
     h.get_by_label("3");
 
+    // --- F5 with a selection runs only that; Ctrl+Enter still runs it all -
+    let end = "SELECT id, name, score FROM people".len();
+    h.state_mut().tabs[0].select_bytes(0, end);
+    h.run_steps(2);
+    run_with(&mut h, "selection run", |h| h.key_press(Key::F5));
+    {
+        let run = h.state().tabs[0].run.as_ref().unwrap();
+        assert_eq!(run.results.len(), 1, "only the selection ran");
+        assert_eq!(run.results[0].len(), 3);
+    }
+    run_with(&mut h, "script run with a selection", |h| {
+        h.key_press_modifiers(Modifiers::COMMAND, Key::Enter)
+    });
+    assert_eq!(h.state().tabs[0].run.as_ref().unwrap().results.len(), 2);
+    h.state_mut().tabs[0].select_bytes(0, 0);
+    h.run_steps(2);
+
     // --- errors land in the Messages pane --------------------------------
     h.state_mut().tabs[0].text = "SELECT * FROM missing_table".into();
     h.step();
-    run_with(&mut h, "failing run", |h| {
-        h.key_press_modifiers(Modifiers::COMMAND, Key::Enter)
-    });
+    run_with(&mut h, "failing run", |h| h.key_press(Key::F5));
     {
         let run = h.state().tabs[0].run.as_ref().unwrap();
         assert!(run.failed);
@@ -1536,9 +1664,7 @@ fn editor_runs_queries_end_to_end() {
         .collect();
     h.state_mut().tabs[0].text = format!("SELECT {}", cols.join(", "));
     h.step();
-    run_with(&mut h, "wide run", |h| {
-        h.key_press_modifiers(Modifiers::COMMAND, Key::Enter)
-    });
+    run_with(&mut h, "wide run", |h| h.key_press(Key::F5));
     let first = h.get_by_label("column_1").rect();
     h.hover_at(first.center());
     h.event(egui::Event::MouseWheel {
@@ -1565,7 +1691,7 @@ fn editor_runs_queries_end_to_end() {
             .into();
     h.step();
     let before = run_id(&h);
-    h.key_press_modifiers(Modifiers::COMMAND, Key::Enter);
+    h.key_press(Key::F5);
     wait(&mut h, "query to start", |a| {
         a.tabs[0]
             .run
@@ -1582,7 +1708,9 @@ fn editor_runs_queries_end_to_end() {
     // --- transactions span runs (the tab owns a session) ------------------
     h.state_mut().tabs[0].text = "BEGIN; INSERT INTO people (name) VALUES ('Tx')".into();
     h.step();
-    run_with(&mut h, "begin", |h| h.key_press(Key::F5));
+    run_with(&mut h, "begin", |h| {
+        h.key_press_modifiers(Modifiers::COMMAND, Key::Enter)
+    });
     assert_eq!(
         h.state().tabs[0].run.as_ref().unwrap().in_transaction,
         Some(true)
@@ -1806,7 +1934,9 @@ fn editor_runs_queries_end_to_end() {
     h.run_steps(2);
     h.state_mut().tabs[0].text = "SELECT count(*) AS n, count(score) AS scored FROM people".into();
     h.step();
-    run_with(&mut h, "count after import", |h| h.key_press(Key::F5));
+    run_with(&mut h, "count after import", |h| {
+        h.key_press_modifiers(Modifiers::COMMAND, Key::Enter)
+    });
     assert_eq!(
         h.state().tabs[0].run.as_ref().unwrap().results[0].row(0),
         &[
@@ -1818,7 +1948,9 @@ fn editor_runs_queries_end_to_end() {
     // --- inline data editing ---------------------------------------------
     h.state_mut().tabs[0].text = "SELECT id, name, score FROM people ORDER BY id".into();
     h.step();
-    run_with(&mut h, "select for editing", |h| h.key_press(Key::F5));
+    run_with(&mut h, "select for editing", |h| {
+        h.key_press_modifiers(Modifiers::COMMAND, Key::Enter)
+    });
     h.get_by_label("✏ Edit data").click();
     wait(&mut h, "edit mode", |a| {
         a.tabs[0].run.as_ref().is_some_and(|r| r.edit.is_some())
@@ -1926,7 +2058,9 @@ fn editor_runs_queries_end_to_end() {
     assert!(!h.state().tabs[0].autocommit);
     h.state_mut().tabs[0].text = "UPDATE people SET score = 0 WHERE id = 1".into();
     h.step();
-    run_with(&mut h, "manual-commit update", |h| h.key_press(Key::F5));
+    run_with(&mut h, "manual-commit update", |h| {
+        h.key_press_modifiers(Modifiers::COMMAND, Key::Enter)
+    });
     assert!(h.state().tabs[0].in_transaction, "BEGIN was added");
     h.get_by_label("Transaction open");
     // Closing the tab now asks first.
@@ -1942,7 +2076,9 @@ fn editor_runs_queries_end_to_end() {
     assert!(!h.state().tabs[0].in_transaction);
     h.state_mut().tabs[0].text = "SELECT score FROM people WHERE id = 1".into();
     h.step();
-    run_with(&mut h, "score unchanged", |h| h.key_press(Key::F5));
+    run_with(&mut h, "score unchanged", |h| {
+        h.key_press_modifiers(Modifiers::COMMAND, Key::Enter)
+    });
     assert_eq!(
         h.state().tabs[0].run.as_ref().unwrap().results[0].row(0)[0],
         sqail_ui::results::Cell::Float(9.5)
@@ -2066,7 +2202,9 @@ fn lost_session_does_not_auto_commit() {
     h.state_mut().tabs[0].autocommit = false;
     h.state_mut().tabs[0].text = "UPDATE people SET score = 1 WHERE id = 1".into();
     h.step();
-    run_with(&mut h, "update in a transaction", |h| h.key_press(Key::F5));
+    run_with(&mut h, "update in a transaction", |h| {
+        h.key_press_modifiers(Modifiers::COMMAND, Key::Enter)
+    });
     assert!(h.state().tabs[0].in_transaction);
     let (_, sid) = h.state().tabs[0].session.unwrap();
 
@@ -2075,7 +2213,7 @@ fn lost_session_does_not_auto_commit() {
     h.state_mut().tabs[0].text = "UPDATE people SET score = 2 WHERE id = 2".into();
     h.step();
     run_with(&mut h, "update after the session is gone", |h| {
-        h.key_press(Key::F5)
+        h.key_press_modifiers(Modifiers::COMMAND, Key::Enter)
     });
     {
         let tab = &h.state().tabs[0];
@@ -2099,7 +2237,9 @@ fn lost_session_does_not_auto_commit() {
     );
 
     // Running it again starts a new transaction on a new session.
-    run_with(&mut h, "deliberate re-run", |h| h.key_press(Key::F5));
+    run_with(&mut h, "deliberate re-run", |h| {
+        h.key_press_modifiers(Modifiers::COMMAND, Key::Enter)
+    });
     assert!(!h.state().tabs[0].run.as_ref().unwrap().failed);
     assert!(h.state().tabs[0].in_transaction, "BEGIN on the new session");
     assert_eq!(
@@ -2117,7 +2257,7 @@ fn lost_session_does_not_auto_commit() {
     h.state_mut().tabs[0].text = "UPDATE people SET score = 3 WHERE id = 3".into();
     h.step();
     run_with(&mut h, "update on a replaced session", |h| {
-        h.key_press(Key::F5)
+        h.key_press_modifiers(Modifiers::COMMAND, Key::Enter)
     });
     assert!(!h.state().tabs[0].run.as_ref().unwrap().failed);
     assert!(h.state().tabs[0].in_transaction, "BEGIN was re-sent");
@@ -2191,10 +2331,14 @@ fn grid_edits_apply_on_the_tabs_session() {
          INSERT INTO people VALUES (2, 'Shadow')"
             .into();
     h.step();
-    run_with(&mut h, "temp table", |h| h.key_press(Key::F5));
+    run_with(&mut h, "temp table", |h| {
+        h.key_press_modifiers(Modifiers::COMMAND, Key::Enter)
+    });
     h.state_mut().tabs[0].text = "SELECT id, name FROM people".into();
     h.step();
-    run_with(&mut h, "select the temp table", |h| h.key_press(Key::F5));
+    run_with(&mut h, "select the temp table", |h| {
+        h.key_press_modifiers(Modifiers::COMMAND, Key::Enter)
+    });
     assert_eq!(first_name(&h), Cell::Text("Shadow".into()));
 
     // Auto-commit: the temp table is edited and committed.
@@ -2212,7 +2356,9 @@ fn grid_edits_apply_on_the_tabs_session() {
     // Manual commit: the edits join the tab's transaction.
     h.get_by_label("Auto-commit").click();
     h.step();
-    run_with(&mut h, "select in a transaction", |h| h.key_press(Key::F5));
+    run_with(&mut h, "select in a transaction", |h| {
+        h.key_press_modifiers(Modifiers::COMMAND, Key::Enter)
+    });
     assert!(h.state().tabs[0].in_transaction);
     edit_first_name(&mut h, "Uncommitted");
     assert!(matches!(&h.state().dialog, Dialog::ApplyEdits(d) if d.tx == EditTx::Join));
@@ -2225,7 +2371,9 @@ fn grid_edits_apply_on_the_tabs_session() {
     run_with(&mut h, "rollback", |h| h.get_by_label("Rollback").click());
     assert!(!h.state().tabs[0].in_transaction);
     h.state_mut().tabs[0].autocommit = true;
-    run_with(&mut h, "select after rollback", |h| h.key_press(Key::F5));
+    run_with(&mut h, "select after rollback", |h| {
+        h.key_press_modifiers(Modifiers::COMMAND, Key::Enter)
+    });
     assert_eq!(first_name(&h), Cell::Text("Edited".into()));
 }
 
@@ -2355,7 +2503,7 @@ fn large_results_and_all_engines() {
     h.step();
     let started = Instant::now();
     let before = run_id(&h);
-    h.key_press(Key::F5);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Enter);
     let start = Instant::now();
     // Frame times while rows stream in (the UI must stay responsive).
     let (mut frames, mut frame_total, mut frame_worst) = (0u32, Duration::ZERO, Duration::ZERO);
@@ -2493,7 +2641,9 @@ fn open_transaction(h: &mut Harness<'_, SqailApp>) -> uuid::Uuid {
     h.state_mut().tabs[0].autocommit = false;
     h.state_mut().tabs[0].text = "UPDATE people SET score = 5 WHERE id = 1".into();
     h.step();
-    run_with(h, "update in a transaction", |h| h.key_press(Key::F5));
+    run_with(h, "update in a transaction", |h| {
+        h.key_press_modifiers(Modifiers::COMMAND, Key::Enter)
+    });
     assert!(h.state().tabs[0].in_transaction);
     h.state().tabs[0].session.unwrap().1
 }
@@ -2572,7 +2722,7 @@ fn switching_connection_closes_the_old_session() {
     h.state_mut().tabs[0].text = "UPDATE people SET score = 9 WHERE id = 1".into();
     h.step();
     run_with(&mut h, "update on the other connection", |h| {
-        h.key_press(Key::F5)
+        h.key_press_modifiers(Modifiers::COMMAND, Key::Enter)
     });
     assert!(!h.state().tabs[0].run.as_ref().unwrap().failed);
     assert!(h.state().tabs[0].in_transaction, "BEGIN was sent");
@@ -2600,7 +2750,9 @@ fn switching_connection_closes_the_old_session() {
     h.state_mut().set_connection(0, Some(other));
     h.state_mut().tabs[0].text = "UPDATE people SET score = 2 WHERE id = 1".into();
     h.step();
-    run_with(&mut h, "update before the delete", |h| h.key_press(Key::F5));
+    run_with(&mut h, "update before the delete", |h| {
+        h.key_press_modifiers(Modifiers::COMMAND, Key::Enter)
+    });
     assert!(h.state().tabs[0].in_transaction);
     e.rt.block_on(client.delete_connection(other)).unwrap();
     h.state_mut().refresh_connections();
@@ -2613,7 +2765,9 @@ fn switching_connection_closes_the_old_session() {
     assert!(h.state().tabs[0].session.is_none());
     h.state_mut().tabs[0].text = "SELECT score FROM people WHERE id = 1".into();
     h.step();
-    run_with(&mut h, "run after the delete", |h| h.key_press(Key::F5));
+    run_with(&mut h, "run after the delete", |h| {
+        h.key_press_modifiers(Modifiers::COMMAND, Key::Enter)
+    });
     assert!(!h.state().tabs[0].run.as_ref().unwrap().failed);
     assert!(h.state().tabs[0].in_transaction, "a new transaction began");
 
@@ -2643,7 +2797,9 @@ fn busy_session_is_kept() {
         .unwrap();
     h.state_mut().tabs[0].text = "UPDATE people SET score = 6 WHERE id = 2".into();
     h.step();
-    run_with(&mut h, "run on a busy session", |h| h.key_press(Key::F5));
+    run_with(&mut h, "run on a busy session", |h| {
+        h.key_press_modifiers(Modifiers::COMMAND, Key::Enter)
+    });
     {
         let tab = &h.state().tabs[0];
         let run = tab.run.as_ref().unwrap();
@@ -2666,7 +2822,7 @@ fn busy_session_is_kept() {
 
     // Once free, the same session (and transaction) carries on.
     run_with(&mut h, "run after the session is free", |h| {
-        h.key_press(Key::F5)
+        h.key_press_modifiers(Modifiers::COMMAND, Key::Enter)
     });
     assert!(!h.state().tabs[0].run.as_ref().unwrap().failed);
     assert_eq!(h.state().tabs[0].session.map(|s| s.1), Some(sid));
@@ -2680,7 +2836,7 @@ fn busy_session_is_kept() {
     // While an export uses the session, runs are refused up front.
     h.state_mut().tabs[0].session_busy = true;
     let before = run_id(&h);
-    h.key_press(Key::F5);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Enter);
     h.run_steps(3);
     assert_eq!(run_id(&h), before, "nothing ran");
     h.get_by_label_contains("Wait for the export to finish");
@@ -2701,7 +2857,9 @@ fn quitting_closes_all_sessions() {
     let idx = h.state_mut().new_tab(Some(conn));
     h.state_mut().tabs[idx].text = "SELECT 1".into();
     h.step();
-    run_with(&mut h, "second tab", |h| h.key_press(Key::F5));
+    run_with(&mut h, "second tab", |h| {
+        h.key_press_modifiers(Modifiers::COMMAND, Key::Enter)
+    });
     let sid2 = h.state().tabs[idx].session.unwrap().1;
 
     h.state_mut().close_sessions(Duration::from_secs(2));
@@ -2730,7 +2888,7 @@ fn quitting_closes_all_sessions() {
     h.state_mut().tabs[0].text = "SELECT score FROM people WHERE id = 1".into();
     h.step();
     run_with(&mut h, "run after closing sessions", |h| {
-        h.key_press(Key::F5)
+        h.key_press_modifiers(Modifiers::COMMAND, Key::Enter)
     });
     assert!(!h.state().tabs[0].run.as_ref().unwrap().failed);
     assert!(h.state().tabs[0].in_transaction, "a new transaction began");

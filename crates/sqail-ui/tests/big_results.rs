@@ -118,7 +118,7 @@ fn mssql_million_rows() {
     // --- stream a million rows into the grid ------------------------------
     let rss_before = rss_kb();
     let before = h.state().tabs[0].run.as_ref().map_or(0, |r| r.id);
-    h.key_press(Key::F5);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Enter);
     let start = Instant::now();
     let mut first_rows = None;
     let (mut frames, mut total, mut worst) = (0u32, Duration::ZERO, Duration::ZERO);

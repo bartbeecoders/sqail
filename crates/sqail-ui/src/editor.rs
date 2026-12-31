@@ -329,6 +329,15 @@ impl Tab {
         )
     }
 
+    /// Give the tab a name of its own; the file it shows keeps its name. A
+    /// blank name changes nothing.
+    pub fn rename(&mut self, name: &str) {
+        let name = name.trim();
+        if !name.is_empty() {
+            self.title = name.to_string();
+        }
+    }
+
     pub fn is_dirty(&self) -> bool {
         self.text != self.saved && !(self.path.is_none() && self.text.trim().is_empty())
     }
@@ -343,8 +352,11 @@ impl Tab {
 
     /// `written` is the text that went to the file, which is not
     /// `self.text` when the user typed on while the save was in progress.
+    /// Saving to the same file again keeps a name the user gave the tab.
     pub fn mark_saved(&mut self, path: PathBuf, written: String) {
-        self.title = file_title(&path);
+        if self.path.as_ref() != Some(&path) {
+            self.title = file_title(&path);
+        }
         self.path = Some(path);
         self.saved = written;
     }
@@ -1086,7 +1098,7 @@ pub fn editor_ui(ui: &mut egui::Ui, tab: &mut Tab, env: &EditorEnv<'_>) {
                 painter.text(
                     output.galley_pos,
                     egui::Align2::LEFT_TOP,
-                    "-- Write SQL here. Ctrl+Enter runs the statement at the cursor, F5 the whole script.",
+                    "-- Write SQL here. F5 runs the selection or statement, Ctrl+Enter the whole script.",
                     font.clone(),
                     visuals.weak_text_color(),
                 );
@@ -1327,6 +1339,9 @@ mod tests {
         t.mark_saved("/tmp/x.sql".into(), "SELECT 1".into());
         assert!(!t.is_dirty());
         assert_eq!(t.title, "x.sql");
+        t.title = "Renamed".into();
+        t.mark_saved("/tmp/x.sql".into(), "SELECT 1".into());
+        assert_eq!(t.title, "Renamed", "saving again keeps the tab's name");
         // Typed while the save was in progress: not in the file, still dirty.
         t.text = "SELECT 1 -- more".into();
         t.mark_saved("/tmp/x.sql".into(), "SELECT 1".into());

@@ -5,6 +5,18 @@ All notable changes to sqail and sqail-service. Versions follow
 `v<version>`. Version 1.0.0 was released as sqail2 (tag `sqail2-v1.0.0`);
 the Tauri app that came before it (0.x) lives in `sqail-legacy/`.
 
+## Unreleased
+
+### sqail
+
+- **F5 and Ctrl+Enter swapped.** F5 now runs the selection, or the statement
+  at the cursor when nothing is selected. Ctrl+Enter runs the whole script, as
+  Ctrl+Shift+Enter still does. Shortcuts you set in `keybindings.toml` stay as
+  they are and win over the new defaults.
+- **Tabs wrap onto extra rows** instead of scrolling sideways when there are
+  too many for one.
+- **Rename tabs:** double-click a tab, or right-click → *Rename tab*.
+
 ## 1.5.2 — 2026-12-27
 
 ### sqail

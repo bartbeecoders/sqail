@@ -1128,7 +1128,7 @@ impl SqailApp {
     }
 
     /// Stop: take no more rows and cancel the query on the service. The run
-    /// ends when the service says so, or with [`Self::abandon_run`].
+    /// ends when the service says so, or with *Stop now*.
     pub fn cancel_run(&mut self, idx: usize) {
         if let Some(run) = self.tabs.get_mut(idx).and_then(|t| t.run.as_mut())
             && run.stop()

@@ -7,6 +7,8 @@ the Tauri app that came before it (0.x) lives in `sqail-legacy/`.
 
 ## Unreleased
 
+## 1.5.5 — 2027-01-01
+
 ### sqail
 
 - **Stop works at once on large results.** Rows that were still on their way
@@ -16,6 +18,7 @@ the Tauri app that came before it (0.x) lives in `sqail-legacy/`.
   than 3 seconds, **Stop now** ends the wait by closing the tab's session.
 - **Stop and Esc work right after starting a query**, also while the
   connection is still being opened.
+- Updated the Linux Secret Service client (zbus, RUSTSEC-2026-0752).
 
 ### sqail-service
 

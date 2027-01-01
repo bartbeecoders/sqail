@@ -14,7 +14,7 @@ const kbd = "font-mono text-text-primary";
 const SHORTCUTS: [string, string][] = [
   ["F5", "Run the selection, or the statement at the cursor"],
   ["Ctrl+Enter / Ctrl+Shift+Enter", "Run the whole script"],
-  ["Esc", "Cancel the running query"],
+  ["Esc", "Stop the running query and keep the rows loaded so far"],
   ["Ctrl+E", "Show the plan of the statement at the cursor"],
   ["Ctrl+Space", "Complete (also opens by itself while typing)"],
   ["Ctrl+Shift+F", "Format the selection or the whole tab"],

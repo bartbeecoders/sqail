@@ -50,7 +50,7 @@ const MORE = [
   },
   {
     title: "SQL Server, as you expect",
-    text: "Stop ends only the running batch. Messages and row counts arrive in order, and GO scripts carry on after an error.",
+    text: "Stop works at once, even on a large result, and ends only the running batch. Messages and row counts arrive in order, and GO scripts carry on after an error.",
   },
   {
     title: "Your work is kept",

@@ -224,7 +224,9 @@ Attention (as SSMS does); only if it does not acknowledge that and the
 connection receives nothing for 3 s does the service fall back to `KILL`,
 which ends the session. Rows the server sent before the Attention reached it
 are read (and dropped) on the way to the acknowledgement, which over a slow
-link can take a while; the service waits for them, up to a minute. Closing the HTTP
+link can take a while; the service waits for them, up to a minute. Rows still
+queued for the client when the cancel arrives are left out, so a result's
+`row_count` can be higher than the number of rows received. Closing the HTTP
 connection stops the query too:
 the service notices when it can no longer deliver events, and it discards a
 connection that was interrupted instead of returning it to the pool.

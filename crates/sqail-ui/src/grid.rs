@@ -13,6 +13,8 @@ use crate::results::{
 #[derive(Default)]
 pub struct GridOutput {
     pub cancel: bool,
+    /// Stop waiting for a cancelled query that has not ended.
+    pub stop_now: bool,
     /// Open the value viewer with (title, full text).
     pub view: Option<(String, String)>,
     /// Export: format, and whether to re-run the whole query (vs. the rows
@@ -32,6 +34,36 @@ pub struct GridOutput {
 
 /// Longest text we lay out in a cell; the viewer shows the rest.
 const CELL_PREVIEW: usize = 256;
+
+/// What a click on [`stop_button`] asks for.
+pub enum StopClick {
+    Stop,
+    /// Don't wait for the service any longer.
+    Now,
+}
+
+/// The Stop button of a running query. Once pressed it shows that the query
+/// is stopping; if that takes long, it offers to stop waiting.
+pub fn stop_button(ui: &mut egui::Ui, run: &Run) -> Option<StopClick> {
+    if run.stopping.is_none() {
+        return ui
+            .button("■ Stop")
+            .on_hover_text("Cancel (Esc)")
+            .clicked()
+            .then_some(StopClick::Stop);
+    }
+    if !run.can_abandon() {
+        ui.add_enabled(false, egui::Button::new("■ Stopping…"));
+        return None;
+    }
+    ui.button("■ Stop now")
+        .on_hover_text(
+            "The server has not stopped the query yet. Stop waiting and close this tab's \
+             session: an open transaction is rolled back and temp tables are lost.",
+        )
+        .clicked()
+        .then_some(StopClick::Now)
+}
 
 /// `editable`: `Ok` if the shown result may be edited, else the reason.
 /// `multiline`: wrap values and show their line breaks, rows growing to fit.
@@ -115,13 +147,19 @@ pub fn results_ui(
                 });
             }
             let text = if run.running {
-                if ui.button("■ Stop").clicked() {
-                    out.cancel = true;
+                match stop_button(ui, run) {
+                    Some(StopClick::Stop) => out.cancel = true,
+                    Some(StopClick::Now) => out.stop_now = true,
+                    None => {}
                 }
                 ui.spinner();
+                let (what, since) = match run.stopping {
+                    Some(at) => ("Stopping", at.elapsed()),
+                    None => ("Running", run.elapsed()),
+                };
                 RichText::new(format!(
-                    "Running… {} · {} rows",
-                    fmt_duration(run.elapsed()),
+                    "{what}… {} · {} rows",
+                    fmt_duration(since),
                     fmt_count(run.total_rows())
                 ))
             } else {

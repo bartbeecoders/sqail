@@ -15,8 +15,9 @@ use uuid::Uuid;
 use crate::commands::Command;
 use crate::dialogs::{ConnForm, Dialog, WelcomeForm};
 use crate::editor::{EditorAction, SqlDrop, Tab};
+use crate::grid::StopClick;
 use crate::local_service::{self, Provisioned};
-use crate::results::Run;
+use crate::results::{Run, StopSignal};
 use crate::schema::{SchemaMsg, SchemaTree};
 use crate::secrets;
 use crate::settings::{ServiceProfile, Settings, ThemePref};
@@ -166,6 +167,7 @@ pub enum Msg {
     },
     SessionOpened {
         tab: u64,
+        run: u64,
         connection: Uuid,
         session: SessionInfo,
     },
@@ -850,7 +852,9 @@ impl SqailApp {
             return;
         }
         let tab = self.tabs.remove(idx);
-        self.cancel_run_of(&tab);
+        if let Some(run) = tab.run.as_ref().filter(|r| r.running) {
+            self.cancel_query(run.query_id);
+        }
         if let (Some(client), Some((_, session))) = (self.service.client.clone(), tab.session) {
             self.worker.detach(async move {
                 let _ = client.close_session(session).await;
@@ -980,7 +984,12 @@ impl SqailApp {
         let tab = &mut self.tabs[idx];
         let run_id = self.next_run;
         self.next_run += 1;
-        tab.run = Some(Run::new(run_id, sql.clone()));
+        // Chosen here, so that Stop works before the service has answered.
+        let query_id = Uuid::new_v4();
+        let mut run = Run::new(run_id, sql.clone());
+        run.query_id = Some(query_id);
+        let stop = run.stop_signal();
+        tab.run = Some(run);
         let session = tab.session.filter(|(c, _)| *c == conn).map(|(_, s)| s);
         let tab_id = tab.id;
         let in_tx = tab.in_transaction;
@@ -993,6 +1002,7 @@ impl SqailApp {
                 session_gone: true,
             });
         }
+        let started = Instant::now();
         let req = QueryRequest {
             sql,
             params: Vec::new(),
@@ -1000,103 +1010,179 @@ impl SqailApp {
             timeout_ms: None,
             single_statement: false,
         };
-        self.worker.spawn(move |sink| async move {
-            let fail = |error: String| Msg::QueryFailed {
-                tab: tab_id,
-                run: run_id,
-                error,
-                session_gone: false,
-            };
-            let gone = |e: &sqail_client::Error| Msg::QueryFailed {
-                tab: tab_id,
-                run: run_id,
-                error: if in_tx {
-                    TRANSACTION_LOST.into()
-                } else {
-                    e.to_string()
-                },
-                session_gone: true,
-            };
-            let mut session = session;
-            // One retry: the session may have expired or lost its connection.
-            // Not inside a transaction, though: the service rolled it back
-            // with the session, and running the statement on a new session
-            // would auto-commit it. The user re-runs it deliberately.
-            for attempt in 0..2 {
-                let sid = match session {
-                    Some(s) => s,
-                    None => match client.open_session(conn).await {
-                        Ok(info) => {
-                            let sid = info.id;
-                            sink.send(Msg::SessionOpened {
-                                tab: tab_id,
-                                connection: conn,
-                                session: info,
-                            });
-                            sid
-                        }
-                        Err(e) => return sink.send(fail(e.to_string())),
+        self.worker.spawn(move |sink| {
+            unless_abandoned(stop.clone(), async move {
+                let stopped = || *stop.borrow() != StopSignal::Go;
+                let not_run = |in_tx: bool| Msg::Query {
+                    tab: tab_id,
+                    run: run_id,
+                    event: QueryEvent::Done {
+                        elapsed_ms: started.elapsed().as_millis() as u64,
+                        cancelled: true,
+                        in_transaction: Some(in_tx),
                     },
                 };
-                if let Some(begin) = begin {
-                    let mut breq = QueryRequest::new(begin);
-                    breq.max_rows = Some(1);
-                    match client.query_all(On::Session(sid), &breq).await {
-                        Ok(events) => {
-                            if let Some(QueryEvent::Error { message, .. }) = events
-                                .into_iter()
-                                .find(|e| matches!(e, QueryEvent::Error { .. }))
-                            {
-                                return sink.send(fail(format!("{begin}: {message}")));
+                let fail = |error: String| Msg::QueryFailed {
+                    tab: tab_id,
+                    run: run_id,
+                    error,
+                    session_gone: false,
+                };
+                let gone = |e: &sqail_client::Error| Msg::QueryFailed {
+                    tab: tab_id,
+                    run: run_id,
+                    error: if in_tx {
+                        TRANSACTION_LOST.into()
+                    } else {
+                        e.to_string()
+                    },
+                    session_gone: true,
+                };
+                let mut session = session;
+                // One retry: the session may have expired or lost its connection.
+                // Not inside a transaction, though: the service rolled it back
+                // with the session, and running the statement on a new session
+                // would auto-commit it. The user re-runs it deliberately.
+                for attempt in 0..2 {
+                    let sid = match session {
+                        Some(s) => s,
+                        None => {
+                            // On a task of its own: a session that opens after
+                            // the run was stopped must still be closed.
+                            let (client, opened) = (client.clone(), sink.clone());
+                            let open = tokio::spawn(async move {
+                                let info = client.open_session(conn).await?;
+                                let id = info.id;
+                                opened.send(Msg::SessionOpened {
+                                    tab: tab_id,
+                                    run: run_id,
+                                    connection: conn,
+                                    session: info,
+                                });
+                                Ok::<_, sqail_client::Error>(id)
+                            });
+                            let mut stop = stop.clone();
+                            tokio::select! {
+                                opened = open => match opened {
+                                    Ok(Ok(sid)) => sid,
+                                    Ok(Err(e)) => return sink.send(fail(e.to_string())),
+                                    Err(e) => return sink.send(fail(e.to_string())),
+                                },
+                                _ = stop.wait_for(|s| *s != StopSignal::Go) => {
+                                    return sink.send(not_run(in_tx));
+                                }
                             }
+                        }
+                    };
+                    if stopped() {
+                        return sink.send(not_run(in_tx));
+                    }
+                    if let Some(begin) = begin {
+                        let mut breq = QueryRequest::new(begin);
+                        breq.max_rows = Some(1);
+                        match client.query_all(On::Session(sid), &breq).await {
+                            Ok(events) => {
+                                if let Some(QueryEvent::Error { message, .. }) = events
+                                    .into_iter()
+                                    .find(|e| matches!(e, QueryEvent::Error { .. }))
+                                {
+                                    return sink.send(fail(format!("{begin}: {message}")));
+                                }
+                            }
+                            Err(e) if is_session_gone(&e) => {
+                                if attempt > 0 || in_tx {
+                                    return sink.send(gone(&e));
+                                }
+                                session = None;
+                                continue;
+                            }
+                            Err(e) => return sink.send(fail(e.to_string())),
+                        }
+                        if stopped() {
+                            return sink.send(not_run(true));
+                        }
+                    }
+                    match client.query_with_id(On::Session(sid), &req, query_id).await {
+                        Ok(stream) => {
+                            // Stopped before the service knew the query: the
+                            // cancel sent then found nothing.
+                            if stopped() {
+                                let client = client.clone();
+                                tokio::spawn(async move { client.cancel(query_id).await });
+                            }
+                            return forward_events(stream.events, tab_id, run_id, |m| sink.send(m))
+                                .await;
                         }
                         Err(e) if is_session_gone(&e) => {
                             if attempt > 0 || in_tx {
                                 return sink.send(gone(&e));
                             }
+                            // A manual-commit tab sends BEGIN again on the new one.
                             session = None;
-                            continue;
                         }
                         Err(e) => return sink.send(fail(e.to_string())),
                     }
                 }
-                match client.query(On::Session(sid), &req).await {
-                    Ok(stream) => {
-                        return forward_events(stream.events, tab_id, run_id, |m| sink.send(m))
-                            .await;
-                    }
-                    Err(e) if is_session_gone(&e) => {
-                        if attempt > 0 || in_tx {
-                            return sink.send(gone(&e));
-                        }
-                        // A manual-commit tab sends BEGIN again on the new one.
-                        session = None;
-                    }
-                    Err(e) => return sink.send(fail(e.to_string())),
-                }
-            }
+            })
         });
     }
 
+    /// Stop: take no more rows and cancel the query on the service. The run
+    /// ends when the service says so, or with *Stop now*.
     pub fn cancel_run(&mut self, idx: usize) {
-        if let Some(tab) = self.tabs.get(idx) {
-            self.cancel_run_of_ref(tab.run.as_ref());
+        if let Some(run) = self.tabs.get_mut(idx).and_then(|t| t.run.as_mut())
+            && run.stop()
+        {
+            let query = run.query_id;
+            self.cancel_query(query);
         }
     }
 
-    fn cancel_run_of(&self, tab: &Tab) {
-        self.cancel_run_of_ref(tab.run.as_ref());
-    }
-
-    fn cancel_run_of_ref(&self, run: Option<&Run>) {
-        let (Some(client), Some(run)) = (self.service.client.clone(), run) else {
-            return;
-        };
-        if let (true, Some(qid)) = (run.running, run.query_id) {
+    /// Cancel `query` on the service. One it does not know yet is cancelled
+    /// by the run's own task (see [`StopSignal`]).
+    fn cancel_query(&self, query: Option<Uuid>) {
+        if let (Some(client), Some(query)) = (self.service.client.clone(), query) {
             self.worker.detach(async move {
-                let _ = client.cancel(qid).await;
+                let _ = client.cancel(query).await;
             });
         }
+    }
+
+    /// End a stopping run without waiting for the service any longer. The
+    /// query still has the tab's session, so that is closed; the service
+    /// drops its connection, which rolls back an open transaction.
+    fn abandon_run(&mut self, idx: usize) {
+        let Some(tab) = self.tabs.get_mut(idx) else {
+            return;
+        };
+        let Some(run) = tab.run.as_mut().filter(|r| r.can_abandon()) else {
+            return;
+        };
+        run.abandon();
+        let (tab_id, run_id) = (tab.id, run.id);
+        let elapsed_ms = run.elapsed().as_millis() as u64;
+        if let Some((_, session)) = tab.session.take() {
+            run.apply(QueryEvent::Message {
+                severity: "warning".into(),
+                text: "Stopped waiting for the server and closed this tab's session: an open \
+                       transaction is rolled back and temp tables are lost."
+                    .into(),
+            });
+            if let Some(client) = self.service.client.clone() {
+                self.worker.detach(async move {
+                    let _ = client.close_session(session).await;
+                });
+            }
+        }
+        self.handle(Msg::Query {
+            tab: tab_id,
+            run: run_id,
+            event: QueryEvent::Done {
+                elapsed_ms,
+                cancelled: true,
+                in_transaction: Some(false),
+            },
+        });
     }
 
     fn tab_mut(&mut self, id: u64) -> Option<&mut Tab> {
@@ -1307,11 +1393,19 @@ impl SqailApp {
             },
             Msg::SessionOpened {
                 tab,
+                run,
                 connection,
                 session,
             } => {
-                if let Some(t) = self.tab_mut(tab) {
+                let waiting =
+                    |t: &&mut Tab| t.run.as_ref().is_some_and(|r| r.id == run && r.running);
+                if let Some(t) = self.tab_mut(tab).filter(waiting) {
                     t.session = Some((connection, session.id));
+                } else if let Some(client) = self.service.client.clone() {
+                    // The run was stopped or its tab closed meanwhile.
+                    self.worker.detach(async move {
+                        let _ = client.close_session(session.id).await;
+                    });
                 }
             }
             Msg::Query { tab, run, event } => {
@@ -1319,7 +1413,7 @@ impl SqailApp {
                 if let Some(r) = self
                     .tab_mut(tab)
                     .and_then(|t| t.run.as_mut())
-                    .filter(|r| r.id == run)
+                    .filter(|r| r.id == run && r.running)
                 {
                     r.apply(event);
                     let in_tx = r.in_transaction;
@@ -1343,7 +1437,7 @@ impl SqailApp {
                 // transaction intact. Failures of stale runs change nothing.
                 if let Some(t) = self
                     .tab_mut(tab)
-                    .filter(|t| t.run.as_ref().is_some_and(|r| r.id == run))
+                    .filter(|t| t.run.as_ref().is_some_and(|r| r.id == run && r.running))
                 {
                     if session_gone {
                         t.session = None;
@@ -1483,7 +1577,7 @@ impl SqailApp {
                 if let Some(r) = self
                     .tab_mut(tab)
                     .and_then(|t| t.run.as_mut())
-                    .filter(|r| r.id == run)
+                    .filter(|r| r.id == run && r.running)
                 {
                     match result {
                         Ok(plan) => r.set_plan(plan),
@@ -1596,21 +1690,24 @@ impl SqailApp {
         self.next_run += 1;
         let mut run = Run::new(run_id, sql.clone());
         run.pane = crate::results::Pane::Plan;
+        let stop = run.stop_signal();
         tab.run = Some(run);
         let on = match tab.session {
             Some((c, s)) if c == conn => On::Session(s),
             _ => On::Connection(conn),
         };
         let tab_id = tab.id;
-        self.worker.run(async move {
-            Msg::Plan {
-                tab: tab_id,
-                run: run_id,
-                result: client
-                    .explain(on, &sql, analyze)
-                    .await
-                    .map_err(|e| e.to_string()),
-            }
+        self.worker.spawn(move |sink| {
+            unless_abandoned(stop, async move {
+                sink.send(Msg::Plan {
+                    tab: tab_id,
+                    run: run_id,
+                    result: client
+                        .explain(on, &sql, analyze)
+                        .await
+                        .map_err(|e| e.to_string()),
+                });
+            })
         });
     }
 
@@ -2254,6 +2351,7 @@ impl SqailApp {
                 self.run_sql(idx, sql);
             }
             EditorAction::Cancel => self.cancel_run(idx),
+            EditorAction::StopNow => self.abandon_run(idx),
             EditorAction::Commit => self.run_sql(idx, "COMMIT".into()),
             EditorAction::Rollback => self.run_sql(idx, "ROLLBACK".into()),
         }
@@ -2864,8 +2962,12 @@ impl SqailApp {
             {
                 action = Some(EditorAction::RunAll);
             }
-            if running && ui.button("■ Stop").on_hover_text("Cancel (Esc)").clicked() {
-                action = Some(EditorAction::Cancel);
+            if let Some(run) = tab.run.as_ref().filter(|r| r.running) {
+                match crate::grid::stop_button(ui, run) {
+                    Some(StopClick::Stop) => action = Some(EditorAction::Cancel),
+                    Some(StopClick::Now) => action = Some(EditorAction::StopNow),
+                    None => {}
+                }
             }
             ui.add_space(8.0);
             ui.checkbox(&mut tab.autocommit, "Auto-commit")
@@ -2953,6 +3055,9 @@ impl SqailApp {
         }
         if grid_out.cancel {
             self.cancel_run(idx);
+        }
+        if grid_out.stop_now {
+            self.abandon_run(idx);
         }
         if grid_out.ask_assistant {
             self.assistant_ask_about_error(idx);
@@ -3056,6 +3161,18 @@ impl SqailApp {
         if !open {
             self.viewer = None;
         }
+    }
+}
+
+/// Do `work` for a run until the run is abandoned or dropped with its tab.
+async fn unless_abandoned(
+    mut stop: tokio::sync::watch::Receiver<StopSignal>,
+    work: impl Future<Output = ()>,
+) {
+    tokio::select! {
+        () = work => {}
+        // An error: the run is gone.
+        _ = stop.wait_for(|s| *s == StopSignal::Abandon) => {}
     }
 }
 

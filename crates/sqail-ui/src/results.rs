@@ -583,6 +583,19 @@ impl Selection {
 /// Clipboard copies stop here so a million-row result cannot freeze the UI.
 pub const COPY_ROW_LIMIT: usize = 50_000;
 
+/// What the user asked of a running query; its background task watches this.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StopSignal {
+    Go,
+    /// Stop pressed: cancel on the service and wait for it to end.
+    Stop,
+    /// Stop now: the tab no longer waits for the service.
+    Abandon,
+}
+
+/// How long after Stop a query that has not ended can be abandoned.
+pub const STOP_PATIENCE: Duration = Duration::from_secs(3);
+
 /// One execution of SQL from a tab.
 pub struct Run {
     pub id: u64,
@@ -606,6 +619,12 @@ pub struct Run {
     pub edit_status: Option<String>,
     /// Set for EXPLAIN runs.
     pub plan: Option<sqail_client::proto::Plan>,
+    /// When Stop was pressed. Rows that arrive later are not added.
+    pub stopping: Option<Instant>,
+    /// Rows arrived after Stop and were left out.
+    rows_dropped: bool,
+    /// Dropped with the run, which its task takes as [`StopSignal::Abandon`].
+    signal: tokio::sync::watch::Sender<StopSignal>,
 }
 
 impl Run {
@@ -628,7 +647,36 @@ impl Run {
             edit: None,
             edit_status: None,
             plan: None,
+            stopping: None,
+            rows_dropped: false,
+            signal: tokio::sync::watch::Sender::new(StopSignal::Go),
         }
+    }
+
+    /// For the run's background task: what the user asked of it.
+    pub fn stop_signal(&self) -> tokio::sync::watch::Receiver<StopSignal> {
+        self.signal.subscribe()
+    }
+
+    /// Stop pressed: take no more rows and tell the run's task. Returns
+    /// false if the run has ended or is stopping already.
+    pub fn stop(&mut self) -> bool {
+        if !self.running || self.stopping.is_some() {
+            return false;
+        }
+        self.stopping = Some(Instant::now());
+        self.signal.send_replace(StopSignal::Stop);
+        true
+    }
+
+    /// Whether the service has had its time to end the stopped query.
+    pub fn can_abandon(&self) -> bool {
+        self.running && self.stopping.is_some_and(|t| t.elapsed() >= STOP_PATIENCE)
+    }
+
+    /// Stop waiting for the service: the run's task ends.
+    pub fn abandon(&mut self) {
+        self.signal.send_replace(StopSignal::Abandon);
     }
 
     pub fn elapsed(&self) -> Duration {
@@ -684,6 +732,8 @@ impl Run {
                     self.pane = Pane::Result(0);
                 }
             }
+            // On their way when Stop was pressed: the grid stays as it was.
+            QueryEvent::Rows { .. } if self.stopping.is_some() => self.rows_dropped = true,
             QueryEvent::Rows { index, rows } => {
                 if let Some(rs) = self.results.get_mut(index as usize) {
                     rs.cells.reserve(rows.len() * rs.columns.len());
@@ -697,9 +747,13 @@ impl Run {
                 row_count,
                 truncated,
             } => {
+                let mut row_count = row_count;
                 if let Some(rs) = self.results.get_mut(index as usize) {
                     rs.complete = true;
                     rs.truncated = truncated;
+                    if self.rows_dropped {
+                        row_count = rs.len() as u64;
+                    }
                 }
                 let note = if truncated {
                     " (truncated: row limit reached)"
@@ -739,6 +793,9 @@ impl Run {
                 cancelled,
                 in_transaction,
             } => {
+                // Also when the query finished just before the service heard
+                // of Stop: the rows shown are not all of them.
+                let cancelled = cancelled || self.rows_dropped;
                 self.cancelled = cancelled;
                 self.in_transaction = in_transaction;
                 self.finish(Some(Duration::from_millis(elapsed_ms)));

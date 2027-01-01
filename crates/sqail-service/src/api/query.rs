@@ -10,7 +10,7 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use bytes::Bytes;
-use futures::StreamExt;
+use futures::{Stream, StreamExt};
 use sqail_proto::{
     ConnectionParams, CreateSession, NDJSON, QUERY_ID_HEADER, QueryEvent, QueryRequest, Scope,
     SessionInfo,
@@ -157,12 +157,12 @@ fn start(
         query_id,
         exec,
         target,
-        cancel,
+        cancel.clone(),
         timeout,
         tx,
     ));
 
-    let body = ReceiverStream::new(rx).map(|ev| {
+    let body = until_cancelled(ReceiverStream::new(rx), cancel).map(|ev| {
         let mut line = serde_json::to_vec(&ev).expect("events serialize");
         line.push(b'\n');
         Ok::<_, Infallible>(Bytes::from(line))
@@ -175,6 +175,32 @@ fn start(
         HeaderValue::from_str(&query_id.to_string()).expect("uuid is a valid header"),
     );
     Ok(res)
+}
+
+/// Leave out the rows still queued when the query is cancelled. The client
+/// does not want them, and over a slow link they would hold up both the end
+/// of the response and the driver, which waits for room in the queue.
+fn until_cancelled(
+    events: impl Stream<Item = QueryEvent>,
+    cancel: CancellationToken,
+) -> impl Stream<Item = QueryEvent> {
+    let mut dropped = false;
+    events.filter_map(move |mut ev| {
+        let keep = match &mut ev {
+            QueryEvent::Rows { .. } if cancel.is_cancelled() => {
+                dropped = true;
+                false
+            }
+            // The query finished just before the cancel, but the client did
+            // not get all of its rows.
+            QueryEvent::Done { cancelled, .. } => {
+                *cancelled |= dropped;
+                true
+            }
+            _ => true,
+        };
+        std::future::ready(keep.then_some(ev))
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -490,7 +516,38 @@ pub async fn session_run(
 
 #[cfg(test)]
 mod tests {
-    use super::truncate;
+    use super::*;
+
+    #[tokio::test]
+    async fn a_cancel_drops_the_queued_rows() {
+        let rows = || QueryEvent::Rows {
+            index: 0,
+            rows: vec![vec![1.into()]],
+        };
+        let done = QueryEvent::Done {
+            elapsed_ms: 1,
+            cancelled: false,
+            in_transaction: None,
+        };
+        let cancel = CancellationToken::new();
+        let (tx, rx) = mpsc::channel(8);
+        for ev in [rows(), rows(), rows(), done] {
+            tx.send(ev).await.unwrap();
+        }
+        drop(tx);
+        let mut out = Box::pin(until_cancelled(ReceiverStream::new(rx), cancel.clone()));
+        assert!(matches!(out.next().await, Some(QueryEvent::Rows { .. })));
+        cancel.cancel();
+        // The result is incomplete, so it must not read as finished.
+        assert!(matches!(
+            out.next().await,
+            Some(QueryEvent::Done {
+                cancelled: true,
+                ..
+            })
+        ));
+        assert!(out.next().await.is_none());
+    }
 
     #[test]
     fn truncate_respects_char_boundaries() {

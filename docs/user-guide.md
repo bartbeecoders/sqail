@@ -380,6 +380,10 @@ or XML plan.
   arriving, and the grid stays smooth with millions of rows. Each result set is
   capped at *Query → Row limit* (100 000 by default). When a result hits the
   cap, its tab reads like `Result 1 (100,000+)` in the warning colour.
+* **■ Stop** (or Esc) stops a running query and keeps the rows loaded so far.
+  The tab shows *Stopping…* until the server has stopped the query. If that
+  takes more than 3 seconds, **■ Stop now** ends the wait. It closes the tab's
+  session: an open transaction is rolled back and temp tables are lost.
 * A result wider than the pane scrolls sideways (scrollbar at the bottom, or
   Shift+mouse wheel).
 * Click a cell to select it; Shift+click extends that to a rectangle. Click a

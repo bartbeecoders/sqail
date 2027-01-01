@@ -22,6 +22,8 @@ pub enum EditorAction {
     RunCurrent,
     RunAll,
     Cancel,
+    /// Stop waiting for a cancelled query that has not ended.
+    StopNow,
     Commit,
     Rollback,
 }

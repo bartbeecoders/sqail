@@ -7,6 +7,21 @@ the Tauri app that came before it (0.x) lives in `sqail-legacy/`.
 
 ## Unreleased
 
+### sqail
+
+- **Stop works at once on large results.** Rows that were still on their way
+  kept loading after Stop, for many seconds on a slow connection, and nothing
+  showed that Stop had been pressed. The grid now stays as it is and the tab
+  shows *Stopping…* until the server has stopped the query. If that takes more
+  than 3 seconds, **Stop now** ends the wait by closing the tab's session.
+- **Stop and Esc work right after starting a query**, also while the
+  connection is still being opened.
+
+### sqail-service
+
+- A cancelled query no longer sends the rows it still had queued, so its
+  response ends sooner over a slow link.
+
 ## 1.5.4 — 2026-12-31
 
 ### sqail
